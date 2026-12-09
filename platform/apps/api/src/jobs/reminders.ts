@@ -13,6 +13,7 @@ import * as signing from '../services/agreements.ts';
 import { drainInbox } from '../services/inbox.ts';
 import { reminders } from '../services/training.ts';
 import { hashCheck, sharePointTenants } from '../services/sharepoint.ts';
+import * as amendments from '../services/amendments.ts';
 
 async function main(): Promise<void> {
   const cfg = loadConfig();
@@ -35,6 +36,9 @@ async function main(): Promise<void> {
       try {
         const r = await withTenant(pool, { tenantId: t.tenant_id, userId: null }, (db) => reminders(db));
         console.log(JSON.stringify({ tenant: t.tenant_id, job: 'training-reminders', ...r }));
+        // Amendment requests past their target are flagged once; periodic reviews due within 30 days raise a request.
+        const ar = await withTenant(pool, { tenantId: t.tenant_id, userId: null }, (db) => amendments.housekeeping(db));
+        console.log(JSON.stringify({ tenant: t.tenant_id, job: 'amendment-requests', ...ar }));
         // IP address and device records past their retention (settings.client_info_retention_days). The chain covers
         // only the link to them, so it still verifies afterwards.
         const purged = await withTenant(pool, { tenantId: t.tenant_id, userId: null }, async (db) => {

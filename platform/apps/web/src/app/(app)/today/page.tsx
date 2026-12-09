@@ -14,12 +14,14 @@ const LABEL: Record<string, [string, string]> = {
   resubmit: ['Sent back · Document', 'Revise draft'],
   effectiveness: ['Effectiveness check · CAPA', 'Record result'],
   'qe-assess': ['Assess · Quality event', 'Open'],
-  fyi: ['FYI · You approve or sign later', 'View']
+  fyi: ['FYI · You approve or sign later', 'View'],
+  'amendment-decide': ['Amendment request · Decide', 'Approve or reject']
 };
 
 // Where each task's action lives.
 function href(t: Task): string {
   if (t.kind === 'training' && t.ref) return `/training/${t.ref}`;
+  if (t.kind === 'amendment-decide' && t.ref) return `/amendments/${t.ref}`;
   // Signing tasks carry the agreement ID in ref. Closures are signed from the agreement page (open to the signer).
   if (t.kind === 'esign' && t.recordType !== 'document' && t.ref) return `/approvals/${t.ref}`;
   if (t.recordType === 'capa') return `/quality/capas/${t.recordNumber}`;

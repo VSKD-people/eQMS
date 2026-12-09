@@ -1,6 +1,6 @@
 // The pilot stack in a browser (docker-compose.pilot.yml): email and password sign-in, forced password changes,
 // adding a person, the pilot banner, a document from draft to Effective with simulated signatures labelled as not
-// Part 11, SharePoint not connected, and a password reset ending a session.
+// Part 11, an amendment request, a group import, SharePoint not connected, and a password reset ending a session.
 // Run once against a fresh pilot stack after the bootstrap script, with the two printed temporary passwords:
 //   PILOT_ADMIN_EMAIL=… PILOT_ADMIN_PASSWORD=… PILOT_QM_EMAIL=… PILOT_QM_PASSWORD=… npx playwright test -c playwright.pilot.config.ts
 import { test, expect, type Browser, type Page } from '@playwright/test';
@@ -102,6 +102,25 @@ test('pilot: sign-in, people, a document to Effective with simulated signatures,
   await docState(quinn, number, 'Effective');
   await quinn.goto('/approvals');
   await expect(quinn.locator('main tr', { hasText: number }).first()).toContainText('Simulated, not Part 11');
+
+  // An amendment request: Alex asks for a change, Quinn (Quality Manager) rejects it with a note.
+  await alex.goto(`/documents/${number}`);
+  await alex.getByText('Request an amendment', { exact: true }).click();
+  await alex.getByLabel(/What needs to change/).fill('Add the out-of-hours contact to section 3.');
+  await alex.getByRole('button', { name: 'Send request' }).click();
+  await ok(alex, /AR-001 raised/);
+  await quinn.goto('/amendments');
+  await quinn.getByRole('link', { name: 'AR-001' }).click();
+  await quinn.getByLabel(/Reject/).check();
+  await quinn.getByLabel(/Note/).fill('Covered by the on-call rota.');
+  await quinn.getByRole('button', { name: 'Record decision' }).click();
+  await ok(quinn, 'Rejected');
+
+  // Groups are managed in VeQMS in the pilot: Ada imports members from a spreadsheet saved as CSV.
+  await ada.goto('/admin?tab=groups');
+  await ada.getByLabel('Rows').fill(`Group,Email\nDocument authors,${author.email}`);
+  await ada.getByRole('button', { name: 'Import', exact: true }).click();
+  await ok(ada, 'Imported: 1 memberships added. Created: Document authors.');
 
   // SharePoint isn't connected: the Effective version waits to be published.
   await ada.goto('/admin?tab=sharepoint');

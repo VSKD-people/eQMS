@@ -51,7 +51,8 @@ type TrainingRecord = { id: string; user: Person; documentId: string; documentNu
                         completedAt: string | null; statement: string | null; quizResult: string | null; via: string | null;
                         agreementId: string | null; correctionOf: string | null; correctionReason: string | null; noRetrain: boolean;
                         closedAt: string | null; closedReason: string | null;
-                        status: 'Assigned' | 'Overdue' | 'Complete' | 'Superseded' | 'Withdrawn' | 'Corrected' | 'Correction' | 'Obsolete' };
+                        status: 'Assigned' | 'Overdue' | 'Complete' | 'Superseded' | 'Withdrawn' | 'Corrected' | 'Correction' | 'Obsolete';
+                        changeSummary: string | null /* what changed in this version, shown to the trainee */ };
 
 type AuditEntry = { seq: number; at: string; actor: string; action: string; objectType: string; objectId: string; summary: string; before: unknown; after: unknown };
 ```
@@ -72,6 +73,7 @@ type AuditEntry = { seq: number; at: string; actor: string; action: string; obje
 | GET | `/users` | signed in | qm, admin, auditor, process: `{ id, name, email, jobTitle, status, roles, groups, clearance }[]` (everyone). Others: `{ id, name, jobTitle, status, roles, groups }[]`, active people only, for picking reviewers, approvers and audiences |
 | GET | `/users/:id` | self, training.org, admin.users | `{ id, name, email, jobTitle, status, roles, groups, clearance, managerId }` |
 | GET | `/groups` | signed in | `{ id, name, description, members: number }[]` |
+| GET | `/groups/:id` | signed in | `{ id, name, description, fromEntra, members: { id, name, email?, jobTitle, status, addedAt }[], owns: { number, title }[], trains: { number, title }[] }`. Email addresses for qm, admin, auditor and process only |
 
 ### Users and roles (admin.users)
 Nobody changes their own roles, groups or access. A System Administrator can't also hold Approver or Quality
@@ -85,13 +87,19 @@ Manager (segregation of duties). Every change is audited with old and new values
 | PUT | `/users/:id/groups` | `{ groups: string[] }` (group names) | `{ groups, training }` |
 | PUT | `/users/:id/status` | `{ status: 'active'|'revoked'|'left', reason }` | `{ status, training }`. Revoked or left also ends every session at once |
 | POST | `/users/:id/revoke-sessions` | | `{ ok: true }` (tokens issued before now are refused) |
+| POST | `/groups` | `{ name, description? }` | `{ id }`. Names are unique (ignoring case) and can't be changed afterwards: audiences refer to groups by name |
+| PUT | `/groups/:id` | `{ description }` | `{ ok: true }` |
+| PUT | `/groups/:id/members` | `{ userIds: string[], reason }` | `{ added, removed, training }`. The whole member list; refused for a group synchronised from Entra ID and for a change to your own membership |
+| POST | `/groups/import` | `{ csv, dryRun }` | `{ dryRun, rows, valid, groupsCreated, added, problems }`. One `Group,Email` row per membership (header optional). Creates missing groups; never removes anyone. `dryRun: true` changes nothing |
 
 ### Documents (Route 1 starts here)
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/documents?state=&type=&q=` | | `DocumentSummary[]` (classification-filtered) |
 | GET | `/document-types` | | `{ type, prefix }[]` |
-| POST | `/documents` | `{ docType, title, classification, ownerId, process, tags?, audience? }` | `{ id, number }`; opens a change request for v0.1 |
+| POST | `/documents` | `{ docType, title, classification, ownerId, process, tags?, audience?, owningGroupId? }` | `{ id, number }`; opens a change request for v0.1 |
+| PUT | `/documents/:number/owning-group` | `{ groupId: string | null }` | `{ owningGroup }`. The owner or a Quality Manager; audited |
+| POST | `/documents/:number/amendments` | `{ reason: 'Periodic review'|'Process change'|'Error or correction'|'Regulatory or audit'|'Other', description, priority: 1|2, size: 'Major'|'Minor' }` | `{ id, number }`. Anyone signed in except the auditor. The owner, the owning group and the Quality Managers are told; the owner and Quality Managers get a task to decide |
 | GET | `/documents/:number` | | document detail (below) |
 | PUT | `/documents/:number/draft` | `{ content?: {t:'h'|'p', x:string}[], summary }` | `204` (draft only). With `content` (mock SharePoint: text written in VeQMS) it clears a PDF made from the old text. Without it, only the change summary: with live SharePoint the text is in Word, and sending `content` is refused |
 | POST | `/documents/:number/pdf` | `{ reviewers: string[], approvers: string[] }` | `{ sha256 }`. Submit, step 1: saves the people, converts the draft to PDF with a signature field per signer, hashes and locks it (the version hash becomes the PDF hash). With live SharePoint the Word file is converted by SharePoint and the signature page added. Segregation-of-duties problems are refused here and logged |
@@ -109,6 +117,8 @@ Manager (segregation of duties). Every change is audited with old and new values
 Document detail:
 ```ts
 { id, number, title, docType, state, classification, process, tags, owner: Person, author: Person, effectiveAt, approvalDue,
+  owningGroup: { id, name } | null, firstIssuedAt /* first version approved */, nextReviewAt /* latest open periodic review */,
+  amendments: { id, number, state, priority, reason, description, targetAt, raisedAt }[] /* newest 20 */,
   versions: { id, version, kind, state, summary, createdAt, approvedAt, agreementId, migratedFrom,
     published: { status /* pending, published, superseded, failed */, webUrl, at } | null }[],
   draft: { webUrl, editedAt } | null /* the Word file in the SharePoint Drafts library */,
@@ -117,8 +127,27 @@ Document detail:
   reviewers: { user: Person; status; reviewedAt }[],
   approvers: { user: Person; position: 1|2; status /* Waiting, To approve, Approved, Signed */; decidedAt; retrain; retrainReason }[],
   audience: Audience, agreement: AgreementSummary | null /* open or most recent */,
-  can: { edit, submit, review, approve, sendBack, sign, cancel, newVersion, changeAudience: boolean } }
+  can: { edit, submit, review, approve, sendBack, sign, cancel, newVersion, changeAudience, requestAmendment, setOwningGroup: boolean } }
 ```
+
+### Amendment requests
+A request to change a controlled document, raised before anyone drafts. A Quality Manager or the document's owner
+decides in VeQMS; the decision is audited but isn't a signature (the finished version is signed in Adobe Sign).
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/amendments?state=Requested,In progress&document=SOP-012` | | `Amendment[]`, open first, then by priority and target |
+| GET | `/amendments/:id` | | `Amendment` |
+| POST | `/amendments/:id/decision` | `{ approve: boolean, note?, taskOwnerId?, reviewerId? }` | Approve: `{ state: 'In progress', version, changeRequest }`: starts the new version (major or minor as requested) with the task owner as author, the reviewer pre-selected, and its change request; the document must be Effective. Reject: `{ state: 'Rejected' }`, needs a note. The person who raised it is told either way |
+
+```ts
+type Amendment = { id, number, document: { number, title }, versionAtRequest, raisedBy: { id | null, name } /* null: raised by the system */,
+  raisedAt, reason, description, priority: 1|2, size: 'Major'|'Minor', targetAt, overdue, state: 'Requested'|'In progress'|'Completed'|'Rejected',
+  decidedBy, decidedAt, decisionNote, taskOwner, reviewer, newVersion, versionState, completedAt, can: { decide } }
+```
+The request completes when its version becomes Effective. The daily job flags requests past their target once, and
+raises a request (reason Periodic review, priority 2) for each periodic review due within 30 days. Recording the
+periodic review's own outcome is a separate Adobe Sign sign-off, built with the periodic review screens (Phase 2).
 
 ### CAPA and deviation closure (Route 1)
 Phase 1 has the closure path only. The full CAPA and quality event screens are Phase 2.
@@ -162,7 +191,7 @@ Adobe Sign account.
 | GET | `/training/records?userId=&documentNumber=&status=&all=1` | | `TrainingRecord[]` (training.org). Without `status`, only live records unless `all=1`; with `status`, every record in that status |
 | GET | `/training/records/:id` | | `{ record: TrainingRecord; corrections: TrainingRecord[]; audit: AuditEntry[] }` |
 | POST | `/training/records/:id/corrections` | `{ reason, retrain: boolean }` | `TrainingRecord` (Quality Manager) |
-| GET | `/training/matrix?group=` | | `{ documents: {id, number, title, currentVersion}[]; people: {id, name, jobTitle}[]; cells: Record<userId, Record<documentId, { status, versionTrained, currentVersion, recordId } | null>> }` |
+| GET | `/training/matrix?group=` | | `{ documents: {id, number, title, currentVersion}[]; people: {id, name, jobTitle}[]; cells: Record<userId, Record<documentId, { status, versionTrained, currentVersion, recordId, dueAt, completedAt, role: 'author'|'reviewer'|null } | null>> }` |
 | POST | `/training/reminders` | | `{ sent, overdue }` (Quality Manager; also run daily by the scheduled job) |
 
 ### Reports, audit, settings
@@ -176,7 +205,7 @@ Adobe Sign account.
 | POST | `/sharepoint/alerts/:id/resolve` | `{ note }` (at least 10 characters). Quality Manager only (`integrity.resolve`); once |
 | POST | `/sharepoint/versions/:id/republish` | A version whose publishing failed goes back in the queue (`integrity.resolve`) |
 | POST | `/sharepoint/mock/outside-edit` | `{ number }`. Mock SharePoint only: simulates someone editing the published file outside VeQMS |
-| GET / PUT | `/settings` | `{ signingAllowance, allowanceYearStartMonth, allowanceWarnAt, ackStatement, reminderDays, overdueRepeatDays }` (PUT: qm, admin; logged with old and new values). `ackStatement` must contain `{doc}` and `{version}`. GET also returns `signingGoLive` and `signatureStatement` (read-only) |
+| GET / PUT | `/settings` | `{ signingAllowance, allowanceYearStartMonth, allowanceWarnAt, ackStatement, reminderDays, overdueRepeatDays, priority1Days?, priority2Days?, defaultReviewMonths?, reviewMonths? }` (PUT: qm, admin; logged with old and new values; the last four are left unchanged when left out; `reviewMonths` is `{ [documentType]: months }`). `ackStatement` must contain `{doc}` and `{version}`. GET also returns `signingGoLive` and `signatureStatement` (read-only) |
 
 ### SCIM 2.0 for Entra ID provisioning (no prefix)
 `/scim/v2/Users` (GET with `filter=userName eq "…"`, POST), `/scim/v2/Users/:id` (GET, PATCH, PUT), `/scim/v2/Groups`

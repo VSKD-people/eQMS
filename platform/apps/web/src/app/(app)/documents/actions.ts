@@ -13,7 +13,7 @@ function audience(fd: FormData) {
 
 export async function createDocument(fd: FormData) {
   const body = { docType: str(fd, 'docType'), title: str(fd, 'title'), classification: str(fd, 'classification'), ownerId: str(fd, 'ownerId'), process: str(fd, 'process'),
-    tags: str(fd, 'tags').split(',').map((t) => t.trim()).filter(Boolean), audience: audience(fd) };
+    tags: str(fd, 'tags').split(',').map((t) => t.trim()).filter(Boolean), audience: audience(fd), owningGroupId: str(fd, 'owningGroupId') || undefined };
   if (!body.title) redirect(withMsg('/documents/new', 'err', 'Give the document a title.'));
   let made: { id: string; number: string } | null = null; let err = '';
   try { made = await api<{ id: string; number: string }>('/documents', { method: 'POST', body }); } catch (e) { err = errorMessage(e); }
@@ -86,4 +86,10 @@ export async function cancelAgreement(number: string, agreementId: string, fd: F
 
 export async function changeAudience(number: string, fd: FormData) {
   await mutate(`/documents/${number}/audience`, { method: 'PUT', body: audience(fd) }, `/documents/${number}?tab=training`, 'Audience saved. New members have been allocated the effective version.');
+}
+
+// The owning group hears about amendment requests. Owner or Quality Manager.
+export async function setOwningGroup(number: string, fd: FormData) {
+  const groupId = str(fd, 'groupId');
+  await mutate(`/documents/${number}/owning-group`, { method: 'PUT', body: { groupId: groupId || null } }, `/documents/${number}`, groupId ? 'Owning group saved.' : 'Owning group removed.');
 }

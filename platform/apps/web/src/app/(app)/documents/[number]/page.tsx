@@ -5,7 +5,9 @@ import { Chip, Cls, Notice, Stepper, Tabs } from '@/components/ui';
 import { AgreementCard, AgreementFiles, AgreementStatus } from '@/components/agreement';
 import { MockSignPanel } from '@/components/MockSign';
 import { AudienceFields } from '../AudienceFields';
-import { approveDocument, changeAudience, markReviewed, newVersion, sendBack, cancelAgreement } from '../actions';
+import { approveDocument, changeAudience, markReviewed, newVersion, sendBack, cancelAgreement, setOwningGroup } from '../actions';
+import { raiseAmendment } from '../../amendments/actions';
+import { AMENDMENT_REASONS } from '@/lib/types';
 
 const STATES = ['Draft', 'In review', 'In approval', 'Signing', 'Effective'];
 
@@ -18,6 +20,8 @@ export default async function DocumentPage({ params, searchParams }: Props) {
   const sp = await searchParams;
   const tab = ['document', 'history', 'approval', 'training'].includes(sp.tab ?? '') ? (sp.tab as string) : 'document';
   const [d, me] = await Promise.all([load<DocumentDetail>(`/documents/${encodeURIComponent(number)}`), getMe()]);
+  const allGroups = d.can.setOwningGroup ? await load<Group[]>('/groups') : [];
+  const openRequests = d.amendments.filter((a) => a.state === 'Requested' || a.state === 'In progress');
   const env = d.agreement;
   const approved = d.approvers.filter((a) => a.status === 'Approved' || a.status === 'Signed').length;
   const labels: Record<string, string> = { 'In approval': d.state === 'In approval' ? `In approval · ${approved} of ${d.approvers.length}` : 'In approval',
@@ -45,7 +49,7 @@ export default async function DocumentPage({ params, searchParams }: Props) {
       {d.state !== 'Obsolete' ? <div className="card mb-16"><Stepper states={STATES} current={d.state === 'Superseded' ? 'Effective' : d.state} labels={labels} /></div>
         : <div className="callout warn mb-16"><strong>Obsolete.</strong> Archived, not deleted; it stays in the register and audit trail.</div>}
 
-      {(d.can.review || d.can.approve || d.can.sendBack || d.can.newVersion) ? (
+      {(d.can.review || d.can.approve || d.can.sendBack || d.can.newVersion || d.can.requestAmendment) ? (
         <div className="card card-pad mb-16"><div className="label mb-8">Actions</div><div className="stack-sm">
           {d.can.review ? (
             <details><summary className="btn-link" style={{ padding: 0 }}>Mark reviewed</summary>
@@ -79,7 +83,23 @@ export default async function DocumentPage({ params, searchParams }: Props) {
                   <label className="check"><input type="radio" name="kind" value="minor" /> Minor: wording, layout or corrections</label></fieldset>
                 <div className="field"><label htmlFor="nv">Why is it changing? (required)</label><textarea className="textarea" id="nv" name="summary" required /></div>
                 <button className="btn mt-8" type="submit">Start draft</button>
-                <p className="small muted mt-8">This opens a change request for the new version. v{d.current.version} stays effective until the new version’s Adobe Sign agreement completes.</p>
+                <p className="small muted mt-8">This opens a change request for the new version. v{d.current.version} stays effective until the new version’s Adobe Sign agreement completes. For a change someone else asks for, use an amendment request.</p>
+              </form></details>) : null}
+          {d.can.requestAmendment ? (
+            <details><summary className="btn-link" style={{ padding: 0 }}>Request an amendment</summary>
+              <form action={raiseAmendment.bind(null, d.number)} className="mt-8">
+                <div className="form-grid">
+                  <div className="field"><label htmlFor="ar-reason">Request type</label>
+                    <select className="select" id="ar-reason" name="reason" defaultValue="Process change">{AMENDMENT_REASONS.map((r) => <option key={r}>{r}</option>)}</select></div>
+                  <div className="field"><label htmlFor="ar-pri">Priority</label>
+                    <select className="select" id="ar-pri" name="priority" defaultValue="2"><option value="1">1: urgent (short target)</option><option value="2">2: routine</option></select></div>
+                </div>
+                <fieldset className="mt-8"><legend>Size of change</legend>
+                  <label className="check"><input type="radio" name="size" value="Minor" defaultChecked /> Minor: wording, layout or corrections</label>
+                  <label className="check"><input type="radio" name="size" value="Major" /> Major: changes what people must do</label></fieldset>
+                <div className="field mt-8"><label htmlFor="ar-desc">What needs to change, and why (required)</label><textarea className="textarea" id="ar-desc" name="description" required minLength={5} maxLength={4000} /></div>
+                <button className="btn mt-8" type="submit">Send request</button>
+                <p className="small muted mt-8">The owner{d.owningGroup ? `, the ${d.owningGroup.name} group` : ''} and the Quality Managers are told. The owner or a Quality Manager approves or rejects it.</p>
               </form></details>) : null}
         </div></div>) : null}
 
@@ -94,7 +114,17 @@ export default async function DocumentPage({ params, searchParams }: Props) {
         <aside className="context" aria-label="Record details">
           <div className="card ctx-card"><span className="label">Details</span><dl className="dl">
             <div><dt>Owner</dt><dd>{d.owner.name}</dd></div><div><dt>Author</dt><dd>{d.author.name}</dd></div>
-            <div><dt>Quality process</dt><dd>{d.process}</dd></div><div><dt>Effective</dt><dd>{fmtDate(d.effectiveAt)}</dd></div>
+            <div><dt>Owning group</dt><dd>{d.owningGroup?.name ?? '—'}
+              {d.can.setOwningGroup ? (
+                <details><summary className="small">Change</summary>
+                  <form action={setOwningGroup.bind(null, d.number)} className="mt-8">
+                    <label htmlFor="og" className="sr-only">Owning group</label>
+                    <select className="select" id="og" name="groupId" defaultValue={d.owningGroup?.id ?? ''}><option value="">None</option>{allGroups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+                    <button className="btn btn-sm mt-8" type="submit">Save</button>
+                  </form></details>) : null}</dd></div>
+            <div><dt>Quality process</dt><dd>{d.process}</dd></div>
+            <div><dt>First issued</dt><dd>{fmtDate(d.firstIssuedAt)}</dd></div><div><dt>Effective</dt><dd>{fmtDate(d.effectiveAt)}</dd></div>
+            {d.nextReviewAt ? <div><dt>Next review</dt><dd>{fmtDate(d.nextReviewAt)}</dd></div> : null}
             {d.current.changeRequest ? <div><dt>Change request</dt><dd>{d.current.changeRequest.number} · {d.current.changeRequest.state}</dd></div> : null}
             {d.current.pdf ? <div><dt>Locked PDF</dt><dd className="mono small">{d.current.pdf.sha256.slice(0, 16)}…</dd></div> : null}
             {d.draft ? <div><dt>Word file</dt><dd>{d.draft.webUrl?.startsWith('https://') ? <a href={d.draft.webUrl} target="_blank" rel="noreferrer">Drafts library</a> : 'Drafts library'}{d.draft.editedAt ? <span className="small muted"> · edited {fmtDate(d.draft.editedAt)}</span> : null}</dd></div> : null}
@@ -109,6 +139,12 @@ export default async function DocumentPage({ params, searchParams }: Props) {
               <span className="status-text" title={a.retrain === false ? `No retraining: ${a.retrainReason ?? ''}` : undefined}>{a.status}{a.retrain === false ? ' · no retraining' : a.retrain ? ' · retraining' : ''}</span></div>)}
             <p className="small muted mt-8" style={{ marginBottom: 0 }}>Reviewed and approved here, then signed in Adobe Sign: author, reviewers, then QA approvers.</p>
           </div>
+          {d.amendments.length ? (
+            <div className="card ctx-card"><span className="label">Amendment requests{openRequests.length ? ` · ${openRequests.length} open` : ''}</span>
+              {d.amendments.slice(0, 5).map((a) => (
+                <div className="people-row" key={a.id}><span className="who"><span><a href={`/amendments/${a.id}`}>{a.number}</a> · P{a.priority} · {a.reason}</span></span><span className="status-text">{a.state}</span></div>))}
+              <p className="small mt-8" style={{ marginBottom: 0 }}><a href={`/amendments?tab=all&document=${encodeURIComponent(d.number)}`}>All requests for {d.number}</a></p>
+            </div>) : null}
           {env ? <AgreementCard e={env} /> : null}
         </aside>
       </div>

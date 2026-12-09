@@ -36,7 +36,9 @@ export const DOC_TYPES = [
   { type: 'Specification', prefix: 'SPEC' }, { type: 'Statement of Applicability', prefix: 'SOA' }, { type: 'Template', prefix: 'TPL' },
   { type: 'Vendor approval', prefix: 'VEN' }, { type: 'Validation plan', prefix: 'VP' }, { type: 'Validation report', prefix: 'VR' },
   // Signed through Adobe Sign like vendor approvals (PJ, 24 Nov 2026). They replace sign-offs done in Monday.com.
-  { type: 'User access review', prefix: 'UAR' }, { type: 'Risk assessment', prefix: 'RA' }
+  { type: 'User access review', prefix: 'UAR' }, { type: 'Risk assessment', prefix: 'RA' },
+  // Named on the Monday amendment board (meeting of 1 December 2026).
+  { type: 'Quality manual', prefix: 'QM' }
 ] as const;
 
 export type Meaning = 'Authored' | 'Reviewed' | 'Approved';

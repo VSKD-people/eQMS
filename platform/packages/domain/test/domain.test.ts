@@ -105,7 +105,11 @@ test('matrix cell shows superseded training and missing allocations', () => {
   assert.equal(matrixCell(U('lena', ['employee'], []), a, '3.0', []), null);
   // 3.1 needed no retraining: Jake's 3.0 training is complete for 3.1.
   const done30 = { ...old, id: 'n', version: '3.0', completedAt: '2026-06-01T00:00:00Z', status: 'Complete' as const, assignedAt: '2026-05-01T00:00:00Z' };
-  assert.deepEqual(matrixCell(u, a, '3.1', [old, done30], ['3.0', '3.1']), { status: 'Complete', versionTrained: '3.0', currentVersion: '3.1', recordId: 'n' });
+  assert.deepEqual(matrixCell(u, a, '3.1', [old, done30], ['3.0', '3.1']), { status: 'Complete', versionTrained: '3.0', currentVersion: '3.1', recordId: 'n', dueAt: null, completedAt: '2026-06-01T00:00:00Z', role: null });
+  // The author and reviewers are marked: their record comes from signing the approval agreement.
+  const authored = { ...done30, id: 'a', version: '3.1', allocReason: 'Approval agreement (authored)' };
+  assert.equal(matrixCell(u, a, '3.1', [authored], ['3.1'])?.role, 'author');
+  assert.equal(matrixCell(u, a, '3.1', [{ ...authored, allocReason: 'Approval agreement (reviewed)' }], ['3.1'])?.role, 'reviewer');
 });
 
 test('permissions: auditor read-only, admin cannot manage training', () => {

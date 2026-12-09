@@ -2,6 +2,16 @@ import { redirect } from 'next/navigation';
 import { getMe, has, load } from '@/lib/page';
 import type { DocumentSummary, TrainingRecord, UserRow } from '@/lib/types';
 import { fmtDate, fmtUtc, qs } from '@/lib/format';
+
+// Whole days between the due date and completion (or today, while still open). Positive: late.
+function daysLate(r: TrainingRecord): number | null {
+  if (!r.dueAt) return null;
+  const end = r.completedAt ? new Date(r.completedAt) : r.closedAt ? null : new Date();
+  if (!end) return null;
+  const d = Math.floor((+end - +new Date(r.dueAt)) / 86_400_000);
+  if (!r.completedAt) return d > 0 ? d : null; // still open: late only once past due
+  return d > 0 ? d : 0;
+}
 import { Chip, Empty, Notice, ReportButtons } from '@/components/ui';
 import { TrainingNav } from '../TrainingNav';
 import { sendReminders } from '../actions';
@@ -20,9 +30,12 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
     load<UserRow[]>('/users'),
     load<DocumentSummary[]>('/documents')
   ]);
+  const person = f.userId ? users.find((u) => u.id === f.userId) : null;
   return (
     <>
-      <div className="page-head"><div><h1>Training</h1><div className="sub">Every read-and-understood record. Records are locked; corrections are new records.</div></div>
+      <div className="page-head"><div><h1>{person ? `Training history: ${person.name}` : 'Training'}</h1><div className="sub">{person
+        ? `${person.jobTitle ?? ''}${person.jobTitle && person.groups.length ? ' · ' : ''}${person.groups.join(', ')}. Tick “Include earlier versions” for the full history.`
+        : 'Every read-and-understood record. Records are locked; corrections are new records.'}</div></div>
         <div className="btn-row">
           <ReportButtons href={`/reports/training-records${qs(f)}`} />
           {has(me, 'training.manage') ? <form action={sendReminders}><button className="btn" type="submit">Send reminders now</button></form> : null}
@@ -42,7 +55,7 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
       </form>
       {rows.length ? (
         <div className="table-wrap"><table className="t"><caption className="sr-only">Training records</caption>
-          <thead><tr><th scope="col">Person</th><th scope="col">Document</th><th scope="col">Allocated</th><th scope="col">Due</th><th scope="col">Completed (UTC)</th><th scope="col">Status</th></tr></thead>
+          <thead><tr><th scope="col">Person</th><th scope="col">Document</th><th scope="col">Allocated</th><th scope="col">Due</th><th scope="col">Completed (UTC)</th><th scope="col">Days late</th><th scope="col">Status</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.id}>
               <td><a href={`/training/records/${r.id}`}>{r.user.name}</a></td>
@@ -50,6 +63,7 @@ export default async function RecordsPage({ searchParams }: { searchParams: Prom
               <td className="small">{fmtDate(r.assignedAt)}<div className="muted">{r.allocReason}</div></td>
               <td>{fmtDate(r.dueAt)}</td>
               <td>{r.completedAt ? fmtUtc(r.completedAt) : '—'}</td>
+              <td>{(() => { const n = daysLate(r); return n === null ? '—' : n === 0 ? <span className="muted">On time</span> : <b>{n}{r.completedAt ? '' : ' so far'}</b>; })()}</td>
               <td><Chip text={r.status} /></td>
             </tr>
           ))}</tbody></table></div>

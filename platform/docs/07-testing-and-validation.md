@@ -5,14 +5,14 @@
 | Suite | What it proves | Run |
 |---|---|---|
 | Domain unit tests (`packages/domain/test`) | Signing plan and segregation of duties, allowance years, training status, Adobe Sign webhook checks, Excel writer, Word writer: 16 tests | `npm test --workspace @veqms/domain` |
-| Database invariants (`packages/db/test/001_invariants.sql`) | Row-level security, no deletes, audit chain and tamper detection, IP and device kept apart and purged, training-record locks, import mode refused for the API, agreement rules, allowance, version locks (content, locked PDF, checks, retraining decision, change request), insert-only signatures, gap-free numbers, SharePoint (published file, sync runs, integrity alerts): 11 groups | `npm run db:test` (needs `psql` and PostgreSQL 16) |
-| API flow (`apps/api/test/flow.test.ts`) | The services against a freshly seeded database as `veqms_app`: the amendment flow (change request, locked PDF and its four checks at submit, review, approval in VeQMS with the retraining decision, returns to the author, the agreement sent on the last approval), signing in order, complete, cancel, decline, correction transactions, no-retraining versions, closures, status sync as from Adobe Sign (including a rejection reported as cancelled), open-before-confirm, quiz, locks, corrections, leavers, email queue, allowance refusal, audit chain and anchor; SharePoint in mock mode (publishing, superseded files, the sync, integrity alerts, the hash check, failed publishing) and the live Word path with Graph faked (Word file, conversion with the signature page, change checks), a restart when a change token expires, and signatures recorded as simulated under mock Adobe Sign and as Adobe Sign when live: 130 checks | `DATABASE_URL=… npm test --workspace @veqms/api` after migrate and seed |
+| Database invariants (`packages/db/test/001_invariants.sql`) | Row-level security, no deletes, audit chain and tamper detection, IP and device kept apart and purged, training-record locks, import mode refused for the API, agreement rules, allowance, version locks (content, locked PDF, checks, retraining decision, change request), insert-only signatures, gap-free numbers, SharePoint (published file, sync runs, integrity alerts), pilot placeholders, amendment requests (what was asked fixed, decision once, rejection needs a note, closed is final): 12 groups and the closing chain check | `npm run db:test` (needs `psql` and PostgreSQL 16) |
+| API flow (`apps/api/test/flow.test.ts`) | The services against a freshly seeded database as `veqms_app`: the amendment flow (change request, locked PDF and its four checks at submit, review, approval in VeQMS with the retraining decision, returns to the author, the agreement sent on the last approval), signing in order, complete, cancel, decline, correction transactions, no-retraining versions, closures, status sync as from Adobe Sign (including a rejection reported as cancelled), open-before-confirm, quiz, locks, corrections, leavers, email queue, allowance refusal, audit chain and anchor; SharePoint in mock mode (publishing, superseded files, the sync, integrity alerts, the hash check, failed publishing) and the live Word path with Graph faked (Word file, conversion with the signature page, change checks), a restart when a change token expires, and signatures recorded as simulated under mock Adobe Sign and as Adobe Sign when live; amendment requests (who decides, approval starting the version with its task owner and reviewer, rejection, one version at a time, completion when Effective, notifications, the register, overdue flags, requests raised for periodic reviews due) and groups (create, members, CSV import with a check-only run, the owning group told of requests), first issue and next review dates, and the change summary on training records: 164 checks | `DATABASE_URL=… npm test --workspace @veqms/api` after migrate and seed |
 | Config (`apps/api/test/config.test.ts`) | Development, pilot and production rules: which placeholders each allows: 13 checks | `npm test --workspace @veqms/api` (no database needed) |
 | Email and password sign-in (`apps/api/test/local-auth.test.ts`) | Through the API in its own organisation: one refusal message for every cause, temporary passwords changed first, the password rule, lockout, resets, sessions ending, leavers refused, audit entries, tampered tokens: 25 checks | as the API flow test |
 | Pilot placeholders (`apps/api/test/pilot.test.ts`) | Files in the database (write-once) and SharePoint off: 9 checks | as the API flow test |
 | Pilot in the browser (`e2e/pilot/pilot.spec.ts`) | Against `docker-compose.pilot.yml` after the bootstrap script: sign-in, forced password changes, adding a person, a document to Effective with simulated signatures labelled not Part 11, SharePoint not connected, a reset ending a session, the audit trail | see the top of the spec |
 | Webhook route (`apps/api/test/webhook.test.ts`) | The Adobe Sign webhook through Fastify in live mode with a faked Adobe client: secret URL, client ID check, the echo Adobe requires, queueing with de-duplication, and that the queue worker only reads the status from Adobe Sign: 12 checks | as the API flow test |
-| UAT in the browser (`e2e/tests/uat.spec.ts`) | The ten UAT scenarios below, through the web app as each persona, against the Docker stack with Adobe Sign and SharePoint in mock mode: 10 tests | `docker compose up --build`, then `cd e2e && npm ci && npx playwright install chromium && npx playwright test` |
+| UAT in the browser (`e2e/tests/uat.spec.ts`) | The eleven UAT scenarios below, through the web app as each persona, against the Docker stack with Adobe Sign and SharePoint in mock mode: 11 tests | `docker compose up --build`, then `cd e2e && npm ci && npx playwright install chromium && npx playwright test` |
 
 CI (`.github/workflows/platform-ci.yml`) runs all of them on every push: the first three with a PostgreSQL 16 service,
 the browser tests in a second job against `docker compose`. Both the API flow test and the browser tests change data,
@@ -86,6 +86,14 @@ Passing: the config (13), sign-in (25), pilot (9), flow (130) and webhook (12) t
 ten UAT scenarios on the development stack, and the pilot browser test on `docker-compose.pilot.yml` after the
 bootstrap script. Not yet run on any container host.
 
+Then, on 9 December 2026, added the changes from the meeting of 1 December 2026 (migration 010): amendment requests
+with their register and decisions, owning groups, the Groups tab with CSV import, matrix dates and author and reviewer
+markers, the per-person training history, the first issue date and change summary on the PDF and training records, the
+review period per document type and the Quality manual type. Passing: type-check and build; the domain tests (16); all
+12 invariant groups and the chain check; the config (13), sign-in (25), pilot (9), flow (164) and webhook (12) tests;
+the eleven UAT scenarios (scenario 11 added) on a fresh development stack; and the pilot browser test (with an
+amendment request and a group import added) on `docker-compose.pilot.yml`.
+
 ## Before go-live
 
 1. **CI green** with real packages, lockfile committed.
@@ -126,6 +134,12 @@ Use the demo seed (`npm run db:seed`, never in production). Personas sign in wit
 10. Victoria syncs SharePoint: VP-001 v1.0 is published to the controlled library. She simulates an outside edit of
     its file (mock only) and syncs again: an integrity alert appears. She resolves it with a note; the alert and its
     resolution are in the audit trail.
+11. Daniel requests an amendment to SOP-012 (error or correction, priority 1); he can't decide it. Victoria rejects it
+    with a note and Daniel sees it under Rejected. Omar, who owns SOP-018, approves the seeded request AR-001, giving
+    the change to Jim with Carrie to review: SOP-018 v1.2 starts as a draft written by Jim, with Carrie already chosen
+    on the submit page. Jim submits, Carrie reviews, Victoria approves with no retraining, all three sign: SOP-018 is
+    Effective with its next review date, and AR-001 is Completed. Lucy creates a group, sets its members, and checks
+    an import without changing anything; the change of members is in the audit trail.
 
 ## Validation (computerised system)
 

@@ -13,6 +13,7 @@ import { badRequest, conflict, forbidden, logged, notFound } from '../lib/http.t
 import { canSee, people, ref, type Person } from '../lib/people.ts';
 import { addTask, audit, closeTasks, notify, dueIn } from '../lib/work.ts';
 import { allocateDocument, audienceOf, setAudience } from './training.ts';
+import { completeFor as completeAmendmentFor } from './amendments.ts';
 
 export type Block = { t: 'h' | 'p'; x: string };
 export const sha256 = (v: unknown) => createHash('sha256').update(typeof v === 'string' ? v : JSON.stringify(v)).digest('hex');
@@ -20,7 +21,7 @@ export const sha256 = (v: unknown) => createHash('sha256').update(typeof v === '
 export interface DocRow {
   id: string; number: string; doc_type: string; title: string; state: string; classification: string; owner_id: string; author_id: string;
   process: string; tags: string[]; effective_at: Date | null; approval_due: Date | null; review_due: Date | null; updated_at: Date; periodic_months: number;
-  draft_item_id: string | null; draft_web_url: string | null; draft_edited_at: Date | null;
+  draft_item_id: string | null; draft_web_url: string | null; draft_edited_at: Date | null; owning_group_id: string | null;
 }
 export interface VersionRow { id: string; version: string; kind: string; state: string; summary: string; content: Block[]; content_sha256: string; created_at: Date; approved_at: Date | null; agreement_id: string | null; migrated_from: string | null;
   pdf_blob: string | null; verification: (Verification & { by: string; at: string }) | null; retrain: boolean; retrain_reason: string | null; change_request_id: string | null;
@@ -115,9 +116,17 @@ export async function detail(db: Db, me: Person, number: string, agreementSummar
   const env = (await agreementSummary(db, d.id)) as { status?: string; signers?: { userId: string; status: string }[]; sentBy?: { id: string } } | null;
   const ro = !can(me.roles, 'write');
   const mine = (id: string) => id === me.id;
+  const group = d.owning_group_id ? await maybe<{ id: string; name: string }>(db, 'select id, name from app.groups where id = $1', [d.owning_group_id]) : null;
+  const firstIssuedAt = versions.map((v) => v.approved_at).filter((x): x is Date => !!x).sort((a, b) => +new Date(a) - +new Date(b))[0] ?? null;
+  // The review scheduled for the version in force (the latest); an older one still open is completed with its own sign-off.
+  const nextReview = await maybe<{ due_at: Date }>(db, `select due_at from app.periodic_reviews where document_id = $1 and state = 'Open' order by due_at desc limit 1`, [d.id]);
+  const requests = await rows<{ id: string; number: string; state: string; priority: number; reason: string; description: string; target_at: Date; raised_at: Date }>(db,
+    `select id, number, state, priority, reason, description, target_at, raised_at from app.amendment_requests where document_id = $1 order by raised_at desc limit 20`, [d.id]);
   return {
     id: d.id, number: d.number, title: d.title, docType: d.doc_type, state: d.state, classification: d.classification, process: d.process, tags: d.tags,
-    owner: ref(owner), author: ref(author), effectiveAt: d.effective_at, approvalDue: d.approval_due,
+    owner: ref(owner), author: ref(author), owningGroup: group, effectiveAt: d.effective_at, approvalDue: d.approval_due,
+    firstIssuedAt, nextReviewAt: nextReview?.due_at ?? null,
+    amendments: requests.map((a) => ({ id: a.id, number: a.number, state: a.state, priority: a.priority, reason: a.reason, description: a.description, targetAt: a.target_at, raisedAt: a.raised_at })),
     versions: versions.map((v) => ({ id: v.id, version: v.version, kind: v.kind, state: v.state, summary: v.summary, createdAt: v.created_at, approvedAt: v.approved_at, agreementId: v.agreement_id, migratedFrom: v.migrated_from,
       published: v.publish_status === 'none' ? null : { status: v.publish_status, webUrl: v.published_web_url, at: v.published_at } })),
     draft: d.draft_item_id ? { webUrl: d.draft_web_url, editedAt: d.draft_edited_at } : null,
@@ -137,12 +146,14 @@ export async function detail(db: Db, me: Person, number: string, agreementSummar
       sign: !!env && env.status === 'sent' && !!env.signers?.some((s) => s.userId === me.id && s.status === 'sent'),
       cancel: !ro && !!env && env.status === 'sent' && (env.sentBy?.id === me.id || mine(d.owner_id) || me.roles.includes('qm')),
       newVersion: !ro && d.state === 'Effective' && (mine(d.owner_id) || mine(d.author_id) || me.roles.includes('qm')),
-      changeAudience: !ro && (me.roles.includes('qm') || mine(d.owner_id))
+      changeAudience: !ro && (me.roles.includes('qm') || mine(d.owner_id)),
+      requestAmendment: !ro && d.state !== 'Obsolete',
+      setOwningGroup: !ro && (me.roles.includes('qm') || mine(d.owner_id))
     }
   };
 }
 
-export async function create(db: Db, me: Person, input: { docType: string; title: string; classification: string; ownerId: string; process: string; tags?: string[];
+export async function create(db: Db, me: Person, input: { docType: string; title: string; classification: string; ownerId: string; process: string; tags?: string[]; owningGroupId?: string;
   audience?: { groups: string[]; roles: Role[]; users: string[]; daysToComplete: number; quiz: boolean } }, sp?: SharePoint) {
   if (!can(me.roles, 'doc.create')) throw forbidden('Your role can’t create documents.');
   const t = DOC_TYPES.find((x) => x.type === input.docType);
@@ -150,8 +161,9 @@ export async function create(db: Db, me: Person, input: { docType: string; title
   const number = (await one<{ n: string }>(db, 'select app.next_number($1) as n', [t.prefix])).n;
   const tpl = await maybe<{ id: string; sections: string[] }>(db, "select id, sections from app.templates where doc_type = $1 and state = 'Effective' order by version desc limit 1", [input.docType]);
   const content: Block[] = (tpl?.sections ?? ['1. Purpose']).flatMap((s) => [{ t: 'h' as const, x: s }, { t: 'p' as const, x: '[Write this section.]' }]);
-  const d = await one<{ id: string }>(db, `insert into app.documents (tenant_id, number, doc_type, title, classification, owner_id, author_id, process, template_id, tags)
-    values (app.current_tenant(), $1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`, [number, input.docType, input.title, input.classification, input.ownerId, me.id, input.process, tpl?.id ?? null, input.tags ?? []]);
+  if (input.owningGroupId && !(await maybe(db, 'select 1 from app.groups where id = $1', [input.owningGroupId]))) throw badRequest('That group doesn’t exist.');
+  const d = await one<{ id: string }>(db, `insert into app.documents (tenant_id, number, doc_type, title, classification, owner_id, author_id, process, template_id, tags, owning_group_id)
+    values (app.current_tenant(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`, [number, input.docType, input.title, input.classification, input.ownerId, me.id, input.process, tpl?.id ?? null, input.tags ?? [], input.owningGroupId ?? null]);
   const v0 = await one<{ id: string }>(db, `insert into app.document_versions (tenant_id, document_id, version, kind, state, summary, content, content_sha256, created_by)
     values (app.current_tenant(), $1, '0.1', 'major', 'Draft', 'First draft.', $2, $3, $4) returning id`, [d.id, JSON.stringify(content), sha256(content), me.id]);
   await audit(db, 'create', 'Document', number, `Created ${number} ${input.title}${tpl ? ' from the approved template' : ''}`, null, { title: input.title, classification: input.classification });
@@ -160,6 +172,19 @@ export async function create(db: Db, me: Person, input: { docType: string; title
   if (input.audience) await setAudience(db, me, d.id, input.audience);
   await addTask(db, { kind: 'author', recordType: 'document', recordId: d.id, recordNumber: number, assigneeId: me.id, dueAt: dueIn(7) });
   return { id: d.id, number };
+}
+
+// The owning group (optional) hears about amendment requests for the document. The owner or a Quality Manager sets it.
+export async function setOwningGroup(db: Db, me: Person, number: string, groupId: string | null) {
+  const d = await docByNumber(db, number);
+  if (!me.roles.includes('qm') && d.owner_id !== me.id) throw forbidden('Only the document owner or a Quality Manager can set the owning group.');
+  const g = groupId ? await maybe<{ id: string; name: string }>(db, 'select id, name from app.groups where id = $1', [groupId]) : null;
+  if (groupId && !g) throw badRequest('That group doesn’t exist.');
+  const before = d.owning_group_id ? await maybe<{ name: string }>(db, 'select name from app.groups where id = $1', [d.owning_group_id]) : null;
+  if ((d.owning_group_id ?? null) === (groupId ?? null)) return { owningGroup: g };
+  await db.query('update app.documents set owning_group_id = $2 where id = $1', [d.id, groupId]);
+  await audit(db, 'update', 'Document', d.number, g ? `Owning group set to ${g.name}` : 'Owning group removed', { owningGroup: before?.name ?? null }, { owningGroup: g?.name ?? null });
+  return { owningGroup: g };
 }
 
 // content: the in-app text (mock SharePoint, development only). null: only the change summary (live: the text is in Word).
@@ -340,7 +365,13 @@ export async function makeEffective(db: Db, documentId: string, versionId: strin
     const cr = await maybe<{ number: string }>(db, `update app.change_requests set state = 'Closed', closed_at = now() where id = $1 and state <> 'Closed' returning number`, [v.change_request_id]);
     if (cr) await audit(db, 'state', 'Change request', cr.number, `${cr.number} closed: ${d.number} v${v.version} is Effective`, { state: 'In execution' }, { state: 'Closed' });
   }
-  const next = new Date(Date.now() + Math.round(d.periodic_months * 30.4) * 86_400_000);
+  await completeAmendmentFor(db, versionId);
+  // The next periodic review: the period set for the document type (work instructions 24 months by default), else the
+  // default period. An open review of an earlier version stays open: its outcome is signed with the review screens.
+  const s = await one<{ review_months: Record<string, number>; default_review_months: number }>(db, 'select review_months, default_review_months from app.settings where tenant_id = app.current_tenant()');
+  const months = s.review_months?.[d.doc_type] ?? s.default_review_months ?? d.periodic_months;
+  const next = new Date(Date.now() + Math.round(months * 30.4) * 86_400_000);
+  await db.query('update app.documents set periodic_months = $2 where id = $1', [documentId, months]);
   await db.query(`insert into app.periodic_reviews (tenant_id, number, document_id, reviewer_id, due_at) values (app.current_tenant(), app.next_number('PR'), $1, $2, $3)`, [documentId, d.owner_id, next]);
   return allocateDocument(db, documentId, 'New version effective', null);
 }

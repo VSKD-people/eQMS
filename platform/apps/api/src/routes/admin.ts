@@ -1,7 +1,7 @@
 // Users and roles, settings, the audit trail, and SharePoint (sync, publishing, integrity alerts).
 import type { FastifyInstance } from 'fastify';
 import { maybe, one, rows, type Db } from '@veqms/db';
-import { ROLES, type Role } from '@veqms/domain';
+import { DOC_TYPES, ROLES, type Role } from '@veqms/domain';
 import type { Ctx } from '../app.ts';
 import { badRequest, conflict, forbidden, notFound } from '../lib/http.ts';
 import { people, type Person } from '../lib/people.ts';
@@ -11,6 +11,7 @@ import { body, need, param, query, uuid, z } from '../lib/params.ts';
 import { reconcileUser } from '../services/training.ts';
 import * as sp from '../services/sharepoint.ts';
 import * as localAuth from '../services/local-auth.ts';
+import * as groups from '../services/groups.ts';
 
 const id = { id: uuid };
 
@@ -118,9 +119,32 @@ export function adminRoutes(api: FastifyInstance, ctx: Ctx): void {
     return { ok: true };
   }));
 
+  // ---------- Groups ----------
+  // Groups decide who trains on what (document audiences) and who hears about amendment requests (owning group).
+  api.get('/groups/:id', (req) => ctx.run(req, (db, me) => groups.detail(db, me, param(id, req.params).id)));
+  api.post('/groups', (req) => ctx.run(req, (db, me) => {
+    need(me, 'admin.users');
+    return groups.create(db, body(groups.groupInput, req.body));
+  }));
+  api.put('/groups/:id', (req) => ctx.run(req, (db, me) => {
+    need(me, 'admin.users');
+    return groups.describe(db, param(id, req.params).id, body(z.object({ description: z.string().trim().max(500) }), req.body).description);
+  }));
+  api.put('/groups/:id/members', (req) => ctx.run(req, (db, me) => {
+    need(me, 'admin.users');
+    const b = body(z.object({ userIds: z.array(uuid).max(2000), reason: z.string().trim().min(5).max(500) }), req.body);
+    return groups.setMembers(db, me, param(id, req.params).id, b.userIds, b.reason);
+  }));
+  api.post('/groups/import', (req) => ctx.run(req, (db, me) => {
+    need(me, 'admin.users');
+    const b = body(z.object({ csv: z.string().min(1).max(500_000), dryRun: z.boolean().default(false) }), req.body);
+    return groups.importCsv(db, me, b.csv, b.dryRun);
+  }));
+
   // ---------- Settings ----------
   const settingsSelect = `select signing_allowance as "signingAllowance", allowance_year_start_month as "allowanceYearStartMonth", allowance_warn_at as "allowanceWarnAt",
-    signing_go_live as "signingGoLive", ack_statement as "ackStatement", reminder_days as "reminderDays", overdue_repeat_days as "overdueRepeatDays", signature_statement as "signatureStatement"
+    signing_go_live as "signingGoLive", ack_statement as "ackStatement", reminder_days as "reminderDays", overdue_repeat_days as "overdueRepeatDays", signature_statement as "signatureStatement",
+    priority1_days as "priority1Days", priority2_days as "priority2Days", default_review_months as "defaultReviewMonths", review_months as "reviewMonths"
     from app.settings where tenant_id = app.current_tenant()`;
   api.get('/settings', (req) => ctx.run(req, (db) => one(db, settingsSelect)));
   api.put('/settings', (req) => ctx.run(req, async (db, me) => {
@@ -128,11 +152,18 @@ export function adminRoutes(api: FastifyInstance, ctx: Ctx): void {
     const b = body(z.object({
       signingAllowance: z.number().int().min(1).max(100000), allowanceYearStartMonth: z.number().int().min(1).max(12), allowanceWarnAt: z.number().int().min(0).max(10000),
       ackStatement: z.string().min(10).max(500).refine((s) => s.includes('{doc}') && s.includes('{version}'), 'Must contain {doc} and {version}'),
-      reminderDays: z.array(z.number().int().min(0).max(60)).max(10), overdueRepeatDays: z.number().int().min(1).max(60)
+      reminderDays: z.array(z.number().int().min(0).max(60)).max(10), overdueRepeatDays: z.number().int().min(1).max(60),
+      // Amendment request targets (days) and review periods (months, by document type). Left out, they don't change.
+      priority1Days: z.number().int().min(1).max(365).optional(), priority2Days: z.number().int().min(1).max(365).optional(),
+      defaultReviewMonths: z.number().int().min(1).max(120).optional(),
+      reviewMonths: z.record(z.string(), z.number().int().min(1).max(120)).refine((r) => Object.keys(r).every((k) => DOC_TYPES.some((t) => t.type === k)), 'Unknown document type').optional()
     }), req.body);
     const before = await one(db, settingsSelect);
     await db.query(`update app.settings set signing_allowance = $1, allowance_year_start_month = $2, allowance_warn_at = $3, ack_statement = $4, reminder_days = $5, overdue_repeat_days = $6, updated_at = now()
       where tenant_id = app.current_tenant()`, [b.signingAllowance, b.allowanceYearStartMonth, b.allowanceWarnAt, b.ackStatement, b.reminderDays, b.overdueRepeatDays]);
+    await db.query(`update app.settings set priority1_days = coalesce($1, priority1_days), priority2_days = coalesce($2, priority2_days),
+      default_review_months = coalesce($3, default_review_months), review_months = coalesce($4::jsonb, review_months) where tenant_id = app.current_tenant()`,
+      [b.priority1Days ?? null, b.priority2Days ?? null, b.defaultReviewMonths ?? null, b.reviewMonths ? JSON.stringify(b.reviewMonths) : null]);
     await audit(db, 'settings', 'Settings', 'tenant', 'Changed settings', before, b);
     return one(db, settingsSelect);
   }));

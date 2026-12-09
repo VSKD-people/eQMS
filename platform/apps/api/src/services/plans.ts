@@ -1,7 +1,7 @@
 // Signing plans, shared by the document workflow (documents.ts) and the agreements service (agreements.ts), which
 // don't import each other: who signs in what order, the segregation-of-duties checks, and the document PDF with a
 // signature field for each signer.
-import { rows, type Db } from '@veqms/db';
+import { maybe, rows, type Db } from '@veqms/db';
 import { planDocumentAgreement, signatureTag, type SigningPlan } from '@veqms/domain';
 import { badRequest, conflict, logged } from '../lib/http.ts';
 import { people, person, type Person } from '../lib/people.ts';
@@ -47,9 +47,12 @@ export async function documentPlan(db: Db, d: DocLike, version: string, choose?:
 
 // The document PDF with a signature field (an Adobe Sign text tag) under each signer's line. At submit this is the
 // PDF that is locked: reviewed, approved, signed and published exactly as it is.
-export async function renderDocumentPdf(db: Db, d: DocLike, v: { version: string; content: Block[] }, plan: SigningPlan | null, ps: Person[]): Promise<Uint8Array> {
+export async function renderDocumentPdf(db: Db, d: DocLike, v: { version: string; content: Block[]; summary?: string }, plan: SigningPlan | null, ps: Person[]): Promise<Uint8Array> {
   const owner = await person(db, d.owner_id);
-  return documentPdf({ number: d.number, title: d.title, version: v.version, classification: d.classification, owner: owner?.name ?? '', generatedAt: new Date(), blocks: v.content, signers: signerLines(plan, ps) });
+  // First issue: when the first version was approved (null while the document has never been issued).
+  const first = await maybe<{ at: Date | null }>(db, 'select min(approved_at) as at from app.document_versions where document_id = $1', [d.id]);
+  return documentPdf({ number: d.number, title: d.title, version: v.version, classification: d.classification, owner: owner?.name ?? '', generatedAt: new Date(), blocks: v.content,
+    signers: signerLines(plan, ps), firstIssued: first?.at ?? null, changeSummary: v.summary });
 }
 
 // One line per signer on the signature page, each with its Adobe Sign text tag.

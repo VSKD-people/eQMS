@@ -25,7 +25,8 @@ const TEMPLATES: [string, string, string, string[]][] = [
   ['TPL-VR', 'Validation report', 'Validation report', ['1. System and scope', '2. Results', '3. Deviations', '4. Conclusion']],
   ['TPL-VEN', 'Vendor approval', 'Vendor approval', ['1. Vendor and service', '2. Assessment', '3. Risks and conditions', '4. Decision']],
   ['TPL-UAR', 'User access review', 'User access review', ['1. System and period', '2. Accounts reviewed', '3. Findings and changes made', '4. Decision']],
-  ['TPL-RA', 'Risk assessment', 'Risk assessment', ['1. Scope', '2. Risks identified', '3. Likelihood and impact', '4. Treatment', '5. Residual risk and decision']]
+  ['TPL-RA', 'Risk assessment', 'Risk assessment', ['1. Scope', '2. Risks identified', '3. Likelihood and impact', '4. Treatment', '5. Residual risk and decision']],
+  ['TPL-QM', 'Quality manual', 'Quality manual', ['1. Introduction and scope', '2. Quality policy', '3. Organisation and responsibilities', '4. The quality management system', '5. Document and record control', '6. Review and improvement']]
 ];
 
 function arg(name: string): string | undefined {

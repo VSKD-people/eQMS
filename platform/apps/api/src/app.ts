@@ -20,6 +20,7 @@ import { agreementRoutes } from './routes/agreements.ts';
 import { trainingRoutes } from './routes/training.ts';
 import { reportRoutes } from './routes/reports.ts';
 import { adminRoutes } from './routes/admin.ts';
+import { amendmentRoutes } from './routes/amendments.ts';
 import { webhookRoutes } from './routes/webhooks.ts';
 import { scimRoutes } from './routes/scim.ts';
 
@@ -88,6 +89,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     trainingRoutes(api, ctx);
     reportRoutes(api, ctx);
     adminRoutes(api, ctx);
+    amendmentRoutes(api, ctx);
   }, { prefix: '/api/v1' });
 
   app.register(async (hooks) => webhookRoutes(hooks, ctx));
