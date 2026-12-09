@@ -255,7 +255,19 @@ do $$ declare k text := 'test/' || gen_random_uuid() || '.pdf'; begin
     values (app.current_tenant(), 'document', pg_temp.k('SOP-012'), 'SOP-012', pg_temp.k('vic'), 'Approved', now(), 'simulated', 'x', 'Simulated (not Part 11)');
 end $$;
 
-\echo '12. Audit chain still verifies after all the tests (except the deliberate tamper, entry 5)'
+\echo '12. Amendment requests: what was asked never changes, a decision is recorded once, a rejection needs a note, closed requests are final, never deleted'
+do $$ declare a uuid; begin
+  insert into app.amendment_requests (tenant_id, number, document_id, version_at_request, raised_by, reason, description, priority, size, target_at)
+    values (app.current_tenant(), 'AR-T01', pg_temp.k('SOP-012'), '3.0', pg_temp.k('daniel'), 'Error or correction', 'Step 4 names the old backup tool', 1, 'Minor', now() + interval '5 days') returning id into a;
+  perform pg_temp.expect_error(format($q$update app.amendment_requests set description = 'Something else entirely' where id = %L$q$, a), 'cannot change');
+  perform pg_temp.expect_error(format($q$update app.amendment_requests set state = 'Rejected', decided_by = %L, decided_at = now() where id = %L$q$, pg_temp.k('vic'), a), 'amendment_requests_check');
+  perform pg_temp.expect_error(format($q$update app.amendment_requests set state = 'Completed', completed_at = now() where id = %L$q$, a), 'amendment_requests_check|cannot go from');
+  update app.amendment_requests set state = 'Rejected', decided_by = pg_temp.k('vic'), decided_at = now(), decision_note = 'Will be combined into SOP-018' where id = a;
+  perform pg_temp.expect_error(format($q$update app.amendment_requests set decision_note = 'Changed my mind' where id = %L$q$, a), 'is closed');
+  perform pg_temp.expect_error(format($q$delete from app.amendment_requests where id = %L$q$, a), 'permission denied|cannot be deleted');
+end $$;
+
+\echo '13. Audit chain still verifies after all the tests (except the deliberate tamper, entry 5)'
 do $$ declare r record; begin select * into r from app.verify_audit_chain(); assert r.broken_at = 5, 'unexpected chain state'; end $$;
 reset role;
 \echo 'All database invariants hold.'

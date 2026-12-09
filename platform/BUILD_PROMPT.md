@@ -29,10 +29,10 @@ Rules:
 
 | Part | State |
 |---|---|
-| Database (`packages/db`) | 47 tables for every module; row-level security; append-only hash-chained audit log; insert-only signatures; locked training records; Adobe Sign agreement and allowance rules; demo seed; invariant tests. **Run and passing** on PostgreSQL 16 |
+| Database (`packages/db`) | 51 tables in the `app` schema (counted after migration 010, which added amendment requests); row-level security; append-only hash-chained audit log; insert-only signatures; locked training records; Adobe Sign agreement and allowance rules; demo seed; invariant tests. **Run and passing** on PostgreSQL 16 |
 | Domain rules (`packages/domain`) | Permissions, signing plan, allowance years, training status, Adobe Sign webhook checks, Excel and Word writers. **16 unit tests passing** |
-| API (`apps/api`) | Fastify 5. Sign-in (Entra ID, development personas), documents, the Adobe Sign route (send, status sync, completion, cancel, decline, mock signing), CAPA and deviation closure, training (allocation, confirmation, quiz, corrections, matrix, reminders), approvals register and transactions log, reports (Excel, PDF), users and roles, settings, audit trail, SCIM, daily job, audit anchors, SharePoint (Word drafts, publishing, delta sync, integrity alerts, hash check, import). **Built with the real packages; API flow test passing (130 checks)**. Pilot mode (email and password sign-in, simulated signatures, SharePoint off, files in the database; [11](docs/11-configuration.md), [12](docs/12-pilot-hosting.md)) |
-| Web (`apps/web`) | Next.js 16. Sign-in, Today, documents (list, new, edit or open in Word, submit with the locked PDF and its checks, review, approve with the retraining decision), approvals, agreement view with mock signing, quality (CAPA and event lists, closures), training (mine, confirm, matrix, records), administration (audit, SharePoint, settings, users and roles). **Built; the ten UAT scenarios pass in a browser** (`e2e/`, Playwright) |
+| API (`apps/api`) | Fastify 5. Sign-in (Entra ID, development personas), documents, the Adobe Sign route (send, status sync, completion, cancel, decline, mock signing), CAPA and deviation closure, training (allocation, confirmation, quiz, corrections, matrix, reminders), approvals register and transactions log, reports (Excel, PDF), users and roles, settings, audit trail, SCIM, daily job, audit anchors, SharePoint (Word drafts, publishing, delta sync, integrity alerts, hash check, import), amendment requests (raise, approve or reject in VeQMS, register, overdue flags, requests raised for periodic reviews due), groups (create, members, CSV import), owning groups, review periods by document type. **Built with the real packages; API flow test passing (164 checks)**. Pilot mode (email and password sign-in, simulated signatures, SharePoint off, files in the database; [11](docs/11-configuration.md), [12](docs/12-pilot-hosting.md)) |
+| Web (`apps/web`) | Next.js 16. Sign-in, Today, documents (list, new, edit or open in Word, submit with the locked PDF and its checks, review, approve with the retraining decision), approvals, agreement view with mock signing, quality (CAPA and event lists, closures), training (mine, confirm with what changed, matrix with dates and author and reviewer markers, per-person history), amendment requests (register, request, decision), administration (audit, SharePoint, settings, users and roles, groups). **Built; the eleven UAT scenarios pass in a browser** (`e2e/`, Playwright) |
 | Azure (`infra`, workflows) | Bicep for UK South, Dockerfiles, CI and deploy workflows, deployment guide, runbook. **Dockerfiles and `docker compose` run locally; Bicep and the deploy workflow never run** |
 
 Not run yet: Microsoft Entra sign-in, live Adobe Sign, live SharePoint, Microsoft Graph email, Azure Blob storage, anything in Azure.
@@ -110,7 +110,9 @@ their record types to `agreements.record_type`, a signing plan for each in `pack
 the send, status and completion code.
 Acceptance: a change request can't be implemented before approval; every action has an owner and due date; a
 periodic review is created when a document becomes effective (already built) and its outcome (no change, revise,
-retire) drives the next step; every state change is in the audit trail.
+retire) drives the next step; every state change is in the audit trail. Phase 1 already raises an amendment request
+for a periodic review falling due (`amendment_requests.periodic_review_id`) and decides it in VeQMS; the review's own
+outcome, signed in Adobe Sign, is this phase's.
 
 ### Phase 3: observations, quality events and CAPA
 Tables exist: `observations`, `quality_events`, `capas`, `capa_actions`, `evidence`. Phase 1 already closes CAPAs
@@ -149,6 +151,11 @@ From the specs and the Phase 1 build. Ask the owner before the phase that needs 
 - Retention period for IP addresses and devices in the audit trail (built with 90 days as the default).
 - Who holds System Administrator in production and who signs UAT (R2); independent code reviewer (R1).
 - Whether titles of Restricted documents may appear in email.
-- Whether a first effective version should be numbered 1.0 (the prototype and Phase 1 keep 0.1).
+- Whether a first effective version should be numbered 1.0 (the prototype and Phase 1 keep 0.1; the meeting of
+  1 December 2026 kept major.minor).
+- Amendment request targets and review periods (built with priority 1 in 5 days, priority 2 in 30, work instructions
+  reviewed every 24 months and everything else every 12; all are settings).
+- SharePoint folder structure created by VeQMS, and blocking printing of controlled PDFs: raised at the meeting of
+  1 December 2026, waiting for PJ Walters.
 - Validation approach and who leads it (Part 11 records are now in scope).
 - Azure, Adobe Sign and validation costs: pricing approval goes to **PJ Walters**.

@@ -41,6 +41,7 @@ export default async function ConfirmTrainingPage({ params, searchParams }: { pa
       <form action={confirmTraining.bind(null, r.id, questions.length)} className="stack">
         <section className="card card-pad" aria-labelledby="read-h">
           <div className="spread mb-8"><h2 id="read-h" className="label">1 · Read</h2><a className="btn btn-sm" href={pdfHref} target="_blank" rel="noopener">Open PDF of v{r.version}</a></div>
+          {r.changeSummary ? <div className="callout plain mb-16"><strong>What changed in v{r.version}:</strong> {r.changeSummary}</div> : null}
           {showText && doc ? (
             <div className="viewer" style={{ maxHeight: '52vh' }} tabIndex={0} aria-label="Document text">
               <div className="page" style={{ minHeight: 0 }}>

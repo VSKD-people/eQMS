@@ -1,13 +1,14 @@
 import { redirect } from 'next/navigation';
 import { getMe, has, load } from '@/lib/page';
-import type { AuditEntry, Group, Settings, SharePointOverview, UserRow } from '@/lib/types';
+import type { AuditEntry, Group, GroupDetail, Settings, SharePointOverview, UserRow } from '@/lib/types';
+import { DOC_TYPES } from '@veqms/domain';
 import { MONTHS, fmtUtc, qs } from '@/lib/format';
 import { Chip, Empty, Notice, Tabs } from '@/components/ui';
-import { addUser, endSessions, republish, resetPassword, resolveAlert, saveRoles, saveSettings, saveStatus, simulateOutsideEdit, syncNow } from './actions';
+import { addUser, createGroup, endSessions, importGroups, republish, resetPassword, resolveAlert, saveGroupDescription, saveGroupMembers, saveRoles, saveSettings, saveStatus, simulateOutsideEdit, syncNow } from './actions';
 
 export const metadata = { title: 'Administration' };
 
-type SP = { tab?: string; objectType?: string; objectId?: string; verify?: string; ok?: string; err?: string };
+type SP = { tab?: string; objectType?: string; objectId?: string; verify?: string; group?: string; ok?: string; err?: string };
 
 // The record types the API writes to the audit trail.
 const OBJECT_TYPES = ['Document', 'CAPA', 'Quality event', 'Training record', 'Training', 'User', 'Group', 'Settings', 'Report', 'Audit trail'];
@@ -20,15 +21,17 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   if (has(me, 'audit.read')) tabs.push(['sharepoint', 'SharePoint']);
   if (has(me, 'admin.settings')) tabs.push(['settings', 'Settings']);
   if (has(me, 'admin.users') || has(me, 'audit.read')) tabs.push(['users', 'Users']);
+  if (has(me, 'admin.users') || has(me, 'audit.read')) tabs.push(['groups', 'Groups']);
   if (!tabs.length) redirect('/today');
   const tab = tabs.some(([t]) => t === sp.tab) ? sp.tab! : tabs[0]![0];
   return (
     <>
-      <div className="page-head"><div><h1>Administration</h1><div className="sub">Audit trail, SharePoint, settings and users. Users and groups come from Microsoft Entra ID.</div></div></div>
+      <div className="page-head"><div><h1>Administration</h1><div className="sub">Audit trail, SharePoint, settings, users and groups.{me.authMode === 'local' ? '' : ' Users come from Microsoft Entra ID.'}</div></div></div>
       <Tabs base="/admin" current={tab} tabs={tabs} />
       <Notice ok={sp.ok} err={sp.err} />
       {tab === 'audit' ? <AuditTab sp={sp} /> : tab === 'sharepoint' ? <SharePointTab canSync={has(me, 'admin.settings')} canResolve={has(me, 'integrity.resolve')} />
-        : tab === 'settings' ? <SettingsTab /> : <UsersTab canManage={has(me, 'admin.users')} myId={me.user.id} local={me.authMode === 'local'} />}
+        : tab === 'settings' ? <SettingsTab /> : tab === 'groups' ? <GroupsTab canManage={has(me, 'admin.users')} myId={me.user.id} selected={sp.group} />
+        : <UsersTab canManage={has(me, 'admin.users')} myId={me.user.id} local={me.authMode === 'local'} />}
     </>
   );
 }
@@ -154,6 +157,20 @@ async function SettingsTab() {
           <div className="help">Comma-separated, for example 7, 3, 1.</div></div>
         <div className="field"><label htmlFor="s-rep">Repeat overdue reminders every (days)</label><input className="input" id="s-rep" name="overdueRepeatDays" inputMode="numeric" defaultValue={s.overdueRepeatDays} required /></div>
       </div>
+      <h2 className="label mt-16">Amendment requests</h2>
+      <div className="grid-2">
+        <div className="field"><label htmlFor="s-p1">Priority 1 target (days)</label><input className="input" id="s-p1" name="priority1Days" inputMode="numeric" defaultValue={s.priority1Days} required /></div>
+        <div className="field"><label htmlFor="s-p2">Priority 2 target (days)</label><input className="input" id="s-p2" name="priority2Days" inputMode="numeric" defaultValue={s.priority2Days} required /></div>
+      </div>
+      <h2 className="label mt-16">Periodic review</h2>
+      <div className="field" style={{ maxWidth: 320 }}><label htmlFor="s-rm">Review every (months), by default</label><input className="input" id="s-rm" name="defaultReviewMonths" inputMode="numeric" defaultValue={s.defaultReviewMonths} required />
+        <div className="help">Counted from when a version becomes effective. A periodic review falling due within 30 days raises an amendment request.</div></div>
+      <div className="grid-3">
+        {DOC_TYPES.map((t) => (
+          <div className="field" key={t.type}><label htmlFor={`s-rv-${t.prefix}`}>{t.type}</label>
+            <input className="input" id={`s-rv-${t.prefix}`} name={`review:${t.type}`} inputMode="numeric" defaultValue={s.reviewMonths[t.type] ?? ''} placeholder={`${s.defaultReviewMonths} (default)`} /></div>))}
+      </div>
+      <div className="help">Leave a type blank to use the default. Changes apply when the next version of a document becomes effective.</div>
       <div><button className="btn btn-primary" type="submit">Save settings</button></div>
       <p className="small muted" style={{ margin: 0 }}>Every change is written to the audit trail with the old and new values.</p>
     </form>
@@ -221,5 +238,74 @@ async function UsersTab({ canManage, myId, local }: { canManage: boolean; myId: 
           ))}</tbody></table></div>
       ) : <Empty title="No users yet" text={local ? 'Add the first people above.' : 'Users appear once Entra ID provisioning has run.'} />}
     </>
+  );
+}
+
+// Groups decide who trains on what (document audiences) and who hears about amendment requests (a document's owning group).
+async function GroupsTab({ canManage, myId, selected }: { canManage: boolean; myId: string; selected?: string }) {
+  const groups = await load<Group[]>('/groups');
+  const sel = selected && groups.some((g) => g.id === selected) ? selected : null;
+  const [g, users] = await Promise.all([
+    sel ? load<GroupDetail>(`/groups/${encodeURIComponent(sel)}`) : Promise.resolve(null),
+    sel && canManage ? load<UserRow[]>('/users') : Promise.resolve([] as UserRow[])
+  ]);
+  return (
+    <div className="stack">
+      <div className="callout plain">Groups decide who must read each document, and a document’s owning group is told when someone requests an amendment.
+        {' '}Groups synchronised from Microsoft Entra ID are managed there. Group names are used in training audiences, so a group can’t be renamed.</div>
+      <div className="split">
+        <div style={{ minWidth: 0 }} className="stack">
+          {groups.length ? (
+            <div className="table-wrap"><table className="t"><caption className="sr-only">Groups</caption>
+              <thead><tr><th scope="col">Group</th><th scope="col">Description</th><th scope="col">Active members</th></tr></thead>
+              <tbody>{groups.map((x) => (
+                <tr key={x.id} aria-current={x.id === sel ? 'true' : undefined}><td><a href={`/admin${qs({ tab: 'groups', group: x.id })}`}><b>{x.name}</b></a></td><td className="small">{x.description ?? '—'}</td><td>{x.members}</td></tr>
+              ))}</tbody></table></div>) : <Empty title="No groups yet" />}
+          {g ? (
+            <div className="card card-pad">
+              <div className="spread mb-8"><h2 style={{ margin: 0, fontSize: 18 }}>{g.name}</h2>{g.fromEntra ? <Chip text="From Entra ID" cls="chip-outline" /> : null}</div>
+              <p className="small muted">{g.description ?? 'No description.'}</p>
+              {g.owns.length ? <p className="small"><b>Owning group of:</b> {g.owns.map((d) => d.number).join(', ')}</p> : null}
+              {g.trains.length ? <p className="small"><b>Must read:</b> {g.trains.map((d) => d.number).join(', ')}</p> : null}
+              {canManage && !g.fromEntra ? (
+                <form action={saveGroupMembers.bind(null, g.id)} className="stack mt-16">
+                  <fieldset><legend className="small">Members</legend>
+                    <div className="grid-2">{users.filter((u) => u.status === 'active' || g.members.some((m) => m.id === u.id)).map((u) => (
+                      <label key={u.id} className="check small"><input type="checkbox" name="members" value={u.id} defaultChecked={g.members.some((m) => m.id === u.id)} disabled={u.id === myId} />
+                        {u.name}{u.id === myId ? ' (you can’t change your own groups)' : ''}{u.status !== 'active' ? ` (${u.status})` : ''}</label>))}</div>
+                    {g.members.some((m) => m.id === myId) ? <input type="hidden" name="members" value={myId} /> : null}
+                  </fieldset>
+                  <div className="field"><label className="small" htmlFor="gm-r">Reason</label><input className="input" id="gm-r" name="reason" required minLength={5} /></div>
+                  <div><button className="btn btn-primary" type="submit">Save members</button></div>
+                  <p className="small muted" style={{ margin: 0 }}>People added are allocated the documents this group must read; open training closes for people removed. Completed records are kept.</p>
+                </form>
+              ) : (
+                <div className="table-wrap mt-16"><table className="t"><caption className="sr-only">Members of {g.name}</caption>
+                  <thead><tr><th scope="col">Name</th><th scope="col">Job title</th><th scope="col">Added</th></tr></thead>
+                  <tbody>{g.members.map((m) => <tr key={m.id}><td><a href={`/training/records${qs({ userId: m.id })}`}>{m.name}</a>{m.email ? <div className="small muted">{m.email}</div> : null}</td><td className="small">{m.jobTitle ?? '—'}</td><td className="small">{fmtUtc(m.addedAt)}</td></tr>)}</tbody></table></div>)}
+              {canManage ? (
+                <details className="mt-16"><summary className="small">Change the description</summary>
+                  <form action={saveGroupDescription.bind(null, g.id)} className="row-wrap mt-8">
+                    <label htmlFor="gd" className="sr-only">Description</label><input className="input" id="gd" name="description" defaultValue={g.description ?? ''} maxLength={500} style={{ flex: 1 }} />
+                    <button className="btn" type="submit">Save</button></form></details>) : null}
+            </div>) : null}
+        </div>
+        {canManage ? (
+          <aside className="context" aria-label="Add groups">
+            <form action={createGroup} className="card ctx-card stack">
+              <span className="label">New group</span>
+              <div className="field"><label htmlFor="ng-name">Name</label><input className="input" id="ng-name" name="name" required minLength={2} maxLength={80} /></div>
+              <div className="field"><label htmlFor="ng-desc">Description (optional)</label><input className="input" id="ng-desc" name="description" maxLength={500} /></div>
+              <div><button className="btn btn-primary" type="submit">Create group</button></div>
+            </form>
+            <form action={importGroups} className="card ctx-card stack">
+              <span className="label">Import from a spreadsheet</span>
+              <p className="small muted" style={{ margin: 0 }}>Save the sheet as CSV with two columns, Group and Email, one row per person per group, and paste it here. Groups not yet in VeQMS are created; nobody is removed.</p>
+              <div className="field"><label htmlFor="ng-csv">Rows</label><textarea className="textarea mono small" id="ng-csv" name="csv" rows={6} placeholder={'Group,Email\nIT team,name@example.com'} /></div>
+              <div className="btn-row"><button className="btn" type="submit" name="mode" value="check">Check</button><button className="btn btn-primary" type="submit" name="mode" value="import">Import</button></div>
+            </form>
+          </aside>) : null}
+      </div>
+    </div>
   );
 }

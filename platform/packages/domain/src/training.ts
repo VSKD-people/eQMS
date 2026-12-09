@@ -43,11 +43,17 @@ export function isOpen(status: TrainingStatus): boolean {
 
 // One cell of the training matrix (person by document).
 export type MatrixStatus = 'Complete' | 'Assigned' | 'Overdue' | 'Superseded' | 'Not allocated' | 'Not required';
-export interface MatrixCell { status: MatrixStatus; versionTrained: string | null; currentVersion: string; recordId: string | null }
+// dueAt and completedAt: the dates an audit asks for. role: this person wrote or reviewed the version (they signed
+// it, which counts as their training; the matrix marks it).
+export interface MatrixCell { status: MatrixStatus; versionTrained: string | null; currentVersion: string; recordId: string | null;
+  dueAt?: string | null; completedAt?: string | null; role?: 'author' | 'reviewer' | null }
+function signerRole(allocReason: string | undefined): 'author' | 'reviewer' | null {
+  return allocReason?.includes('(authored)') ? 'author' : allocReason?.includes('(reviewed)') ? 'reviewer' : null;
+}
 
 export function matrixCell(
   user: UserRef, audience: Audience | null, currentVersion: string,
-  records: (TrainingRecordLike & { status: TrainingStatus; assignedAt: string })[],
+  records: (TrainingRecordLike & { status: TrainingStatus; assignedAt: string; allocReason?: string })[],
   equivalentVersions: readonly string[] = []
 ): MatrixCell | null {
   const counts = (v: string) => v === currentVersion || equivalentVersions.includes(v);
@@ -55,7 +61,7 @@ export function matrixCell(
   const cur = mine.find((r) => counts(r.version) && r.status !== 'Corrected');
   if (cur) {
     const status: MatrixStatus = cur.status === 'Complete' ? 'Complete' : cur.status === 'Overdue' ? 'Overdue' : 'Assigned';
-    return { status, versionTrained: cur.completedAt ? cur.version : null, currentVersion, recordId: cur.id };
+    return { status, versionTrained: cur.completedAt ? cur.version : null, currentVersion, recordId: cur.id, dueAt: cur.dueAt ?? null, completedAt: cur.completedAt ?? null, role: signerRole(cur.allocReason) };
   }
   const older = mine.filter((r) => r.completedAt && !counts(r.version)).sort((a, b) => ((a.completedAt ?? '') < (b.completedAt ?? '') ? 1 : -1))[0];
   if (inAudience(audience, user)) return { status: older ? 'Superseded' : 'Not allocated', versionTrained: older?.version ?? null, currentVersion, recordId: older?.id ?? null };

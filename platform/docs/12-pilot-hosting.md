@@ -68,13 +68,18 @@ is `e2e/pilot/pilot.spec.ts`.
 
    | Job | Command | When |
    |---|---|---|
-   | Daily | `node apps/api/dist/jobs/reminders.js` | Once a day (training reminders, overdue notices, retention) |
+   | Daily | `node apps/api/dist/jobs/reminders.js` | Once a day (training reminders, overdue notices, amendment requests past their target, requests raised for periodic reviews falling due, retention) |
    | Audit anchors | `node apps/api/dist/jobs/anchor.js` | Every 15 minutes (with files in the database, see [11](11-configuration.md)) |
 
    The SharePoint job isn't needed until SharePoint is connected.
-7. **People.** The System Administrator adds everyone else in Administration → Users, with a temporary password each,
-   and resets forgotten passwords there.
-8. **Check:** sign in as each of the first two people and change the passwords; the Pilot banner shows; create a test
+7. **People and groups.** The System Administrator adds everyone else in Administration → Users, with a temporary
+   password each, and resets forgotten passwords there. Groups (who trains on what, and who hears about amendment
+   requests) are managed in Administration → Groups: create them one by one, or paste a spreadsheet saved as CSV with
+   `Group,Email` rows (Check first, then Import).
+8. **Settings.** In Administration → Settings, check the amendment request targets (priority 1: 5 days, priority 2:
+   30 days) and the review periods (work instructions 24 months, everything else 12). These defaults are placeholders
+   for Quality to confirm.
+9. **Check:** sign in as each of the first two people and change the passwords; the Pilot banner shows; create a test
    document, make its PDF, submit, approve and sign it (simulated); it becomes Effective and Administration →
    SharePoint shows it waiting to publish; Administration → Audit trail → Verify the chain passes.
 

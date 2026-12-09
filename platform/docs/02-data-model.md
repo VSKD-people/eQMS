@@ -31,6 +31,7 @@ VeQMS tenant), `agreement_directory` (Adobe Sign agreement ID → tenant, for we
 | `007_audit_anchors` | `audit_anchors`: each anchor written to the `records` container (tenant, entry number, hash, time, blob key); insert-only |
 | `008_sharepoint` | `documents.draft_item_id`, `draft_web_url`, `draft_edited_at` (the Word file); `document_versions.pdf_source_tag`, `published_item_id`, `published_web_url`, `published_at`, `publish_status`, `publish_attempts`, `publish_error`; `sync_runs` (one row per delta sync, with the token to resume from); `integrity_alerts` (outside changes, missing files, hash mismatches, failed publishing). See [10 · SharePoint](10-sharepoint.md) |
 | `009_pilot` | `local_credentials` (email and password sign-in: scrypt hash, must-change flag, failed count, lock, when the password was set); `file_store` (files kept in the database, write-once); `settings.allow_simulated_signatures`; `simulated` added to `agreements.provider` and `signatures.source`. See [11 · Configuration](11-configuration.md) |
+| `010_amendments_and_groups` | `amendment_requests` (a request to change a document: reason, description, priority 1 or 2, major or minor, target date; the decision, task owner, reviewer and the version it produced; the periodic review that raised it, if any); `documents.owning_group_id`; `settings.review_months` (by document type), `default_review_months`, `priority1_days`, `priority2_days` |
 
 ## Rules enforced in the database
 
@@ -46,6 +47,7 @@ VeQMS tenant), `agreement_directory` (Adobe Sign agreement ID → tenant, for we
 | Document versions | Content, locked PDF (`pdf_blob`) and the author's four checks (`verification`) fixed once out of draft; the retraining decision (`retrain`, with `retrain_reason` required when false) fixed once signing starts; approved versions only move to Superseded or Obsolete; the change request behind a version (`change_request_id`) can't change |
 | Pilot placeholders | A password is stored only as a scrypt hash and a credentials row is never deleted; stored files are write-once; a simulated signature is refused unless the organisation's settings allow it (on for the pilot, off for production) |
 | SharePoint | A version's published file and publish time are set once; its PDF source tag is fixed with the PDF; a finished sync run can't change; an integrity alert can only be resolved, once, with a note; neither is ever deleted |
+| Amendment requests | `amendment_guard`: what was asked (document, version, reason, description, priority, size, who and when) never changes; the decision (who, when, note, task owner, reviewer, version) is recorded once; a rejection needs a note; only Requested → In progress or Rejected, and In progress → Completed; a completed or rejected request is final; never deleted |
 | Training that still counts | `app.training_versions(document)`: the effective version plus earlier versions back to the last one that needed retraining. Training on any of them counts, so a no-retraining version allocates nobody new |
 | Record numbers | `app.next_number(prefix)` from `counters`, gap-free per tenant |
 | Import mode | `app.import_mode()` is true only for `veqms_owner` with `app.import_mode = 'on'`. It allows historical dates on migrated records (training, transactions). The API role can never use it |
@@ -63,6 +65,10 @@ up, 409), `P0003` (not yours to confirm, 403) or `42501` (permission denied, 403
   `correction_of` links a resend to the cancelled or declined agreement it replaces.
 - `training_records` belong to a person, a document and a version; `agreement_id` is set for records created from an
   approval agreement (author and reviewers).
+- `amendment_requests` belong to a document; `version_id` → the version an approved request started (its change
+  request follows from that version); `periodic_review_id` → the periodic review that raised it. The request completes
+  when that version is Effective.
+- `documents.owning_group_id` → `groups`: the group told when someone requests an amendment.
 - `capas.source_event_id` → `quality_events`; `capas.closure_agreement_id` and `quality_events.closure_agreement_id`
   → the open closure agreement.
 

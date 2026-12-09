@@ -9,7 +9,8 @@ const P: Record<string, string> = {
   out: 'M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l4-4-4-4M14 12H4',
   download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
   printer: 'M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7z',
-  lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3'
+  lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+  amend: 'M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h5M14 3v5h5v3M8.5 13h5M8.5 17h2M14 21l1-3.5 5.5-5.5 2.5 2.5-5.5 5.5z'
 };
 
 export function Icon({ name, small }: { name: keyof typeof P | string; small?: boolean }) {

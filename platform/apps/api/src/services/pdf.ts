@@ -61,12 +61,14 @@ export interface SignerLine { name: string; roleLabel: string; meaning: string; 
 export interface DocumentPdfInput {
   number: string; title: string; version: string; classification: string; owner: string; generatedAt: Date;
   blocks: { t: 'h' | 'p'; x: string }[]; signers: SignerLine[];
+  firstIssued?: Date | null; changeSummary?: string;
 }
 
 export async function documentPdf(d: DocumentPdfInput): Promise<Uint8Array> {
   const w = await start();
   w.text(`${d.number} ${d.title}`, 16, { bold: true, gap: 2 });
-  w.text(`Version ${d.version} · ${d.classification.toUpperCase()} · Owner: ${d.owner} · Prepared ${d.generatedAt.toISOString().slice(0, 10)}`, 9, { gap: 12 });
+  w.text(`Version ${d.version} · ${d.classification.toUpperCase()} · Owner: ${d.owner} · ${d.firstIssued ? 'First issued ' + new Date(d.firstIssued).toISOString().slice(0, 10) : 'First issue'} · Prepared ${d.generatedAt.toISOString().slice(0, 10)}`, 9, { gap: d.changeSummary ? 4 : 12 });
+  if (d.changeSummary) w.text(`Changes in this version: ${d.changeSummary}`, 9, { gap: 12 });
   for (const b of d.blocks) b.t === 'h' ? w.text(b.x, 12, { bold: true, gap: 2 }) : w.text(b.x, 10, { gap: 8 });
   signaturePage(w, `${d.number} version ${d.version}`, d.signers);
   footer(w, `${d.number} · version ${d.version}`);

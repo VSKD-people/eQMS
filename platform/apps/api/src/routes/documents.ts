@@ -31,7 +31,7 @@ export function documentRoutes(api: FastifyInstance, ctx: Ctx): void {
   api.post('/documents', (req) => ctx.run(req, (db, me) => {
     const b = body(z.object({
       docType: z.string(), title: z.string().min(3).max(200), classification: z.enum(['Public', 'Internal', 'Confidential', 'Restricted']),
-      ownerId: uuid, process: z.string().min(1).max(100), tags: z.array(z.string().max(40)).max(20).optional(), audience: audience.optional()
+      ownerId: uuid, process: z.string().min(1).max(100), tags: z.array(z.string().max(40)).max(20).optional(), audience: audience.optional(), owningGroupId: uuid.optional()
     }), req.body);
     return docs.create(db, me, b, ctx.sharepoint);
   }));
@@ -99,6 +99,12 @@ export function documentRoutes(api: FastifyInstance, ctx: Ctx): void {
     const name = (id: string) => r.people.find((x) => x.id === id)?.name ?? '';
     return { subject: r.plan.subject, purpose: r.plan.purpose, version: r.v.version, problems: r.plan.problems,
       signers: r.plan.signers.map((s) => ({ ...s, name: name(s.userId), status: 'waiting', signedAt: null })), allowance: await signing.allowance(db) };
+  }));
+
+  api.put('/documents/:number/owning-group', (req) => ctx.run(req, (db, me) => {
+    const { number: n } = param(p, req.params);
+    const b = body(z.object({ groupId: uuid.nullable() }), req.body);
+    return docs.setOwningGroup(db, me, n, b.groupId);
   }));
 
   api.put('/documents/:number/audience', (req) => ctx.run(req, async (db, me) => {

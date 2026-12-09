@@ -64,7 +64,8 @@ insert into app.templates (tenant_id, code, name, kind, doc_type, version, state
   (pg_temp.k('tenant'), 'TPL-VP', 'Validation plan', 'Document', 'Validation plan', '1.0', 'Effective', '{"1. System and scope","2. Approach and risk","3. Deliverables","4. Acceptance criteria","5. Roles"}'),
   (pg_temp.k('tenant'), 'TPL-VEN', 'Vendor approval', 'Document', 'Vendor approval', '1.0', 'Effective', '{"1. Vendor and service","2. Assessment","3. Risks and conditions","4. Decision"}'),
   (pg_temp.k('tenant'), 'TPL-UAR', 'User access review', 'Document', 'User access review', '1.0', 'Effective', '{"1. System and period","2. Accounts reviewed","3. Findings and changes made","4. Decision"}'),
-  (pg_temp.k('tenant'), 'TPL-RA', 'Risk assessment', 'Document', 'Risk assessment', '1.0', 'Effective', '{"1. Scope","2. Risks identified","3. Likelihood and impact","4. Treatment","5. Residual risk and decision"}');
+  (pg_temp.k('tenant'), 'TPL-RA', 'Risk assessment', 'Document', 'Risk assessment', '1.0', 'Effective', '{"1. Scope","2. Risks identified","3. Likelihood and impact","4. Treatment","5. Residual risk and decision"}'),
+  (pg_temp.k('tenant'), 'TPL-QM', 'Quality manual', 'Document', 'Quality manual', '1.0', 'Effective', '{"1. Introduction and scope","2. Quality policy","3. Organisation and responsibilities","4. The quality management system","5. Document and record control","6. Review and improvement"}');
 
 -- Documents
 insert into app.documents (id, tenant_id, number, doc_type, title, state, classification, owner_id, author_id, process, tags, effective_at, approval_due, training_days, training_quiz) values
@@ -224,7 +225,21 @@ values (pg_temp.k('tenant'), 'effectiveness', 'capa', pg_temp.k('CAPA-005'), 'CA
 
 insert into app.counters (tenant_id, prefix, value) values
   (pg_temp.k('tenant'), 'POL', 10), (pg_temp.k('tenant'), 'SOP', 21), (pg_temp.k('tenant'), 'WI', 4), (pg_temp.k('tenant'), 'VEN', 1), (pg_temp.k('tenant'), 'VP', 1), (pg_temp.k('tenant'), 'VR', 0), (pg_temp.k('tenant'), 'UAR', 0), (pg_temp.k('tenant'), 'RA', 0),
-  (pg_temp.k('tenant'), 'QE', 17), (pg_temp.k('tenant'), 'CAPA', 9), (pg_temp.k('tenant'), 'CR', 20), (pg_temp.k('tenant'), 'PR', 37);
+  (pg_temp.k('tenant'), 'QE', 17), (pg_temp.k('tenant'), 'CAPA', 9), (pg_temp.k('tenant'), 'CR', 20), (pg_temp.k('tenant'), 'PR', 37),
+  (pg_temp.k('tenant'), 'QM', 0), (pg_temp.k('tenant'), 'AR', 1);
+
+-- Periodic reviews of the effective documents (12 months after each became effective).
+insert into app.periodic_reviews (tenant_id, number, document_id, reviewer_id, due_at)
+select pg_temp.k('tenant'), r.num, pg_temp.k(r.doc), d.owner_id, pg_temp.d(r.days) from (values ('PR-034', 'POL-001', 205), ('PR-035', 'SOP-012', 349), ('PR-036', 'SOP-018', 275), ('PR-037', 'VEN-001', 325)) as r(num, doc, days)
+join app.documents d on d.id = pg_temp.k(r.doc);
+
+-- One amendment request waiting for a decision (the owner of SOP-018 or a Quality Manager decides).
+insert into app.amendment_requests (tenant_id, number, document_id, version_at_request, raised_by, raised_at, reason, description, priority, size, target_at)
+values (pg_temp.k('tenant'), 'AR-001', pg_temp.k('SOP-018'), (select version from app.document_versions where document_id = pg_temp.k('SOP-018') and state = 'Effective'), pg_temp.k('daniel'), pg_temp.d(-3),
+  'Process change', 'Section 4 covers only the monthly patch window. Add how emergency patches for critical vulnerabilities are approved and recorded.', 2, 'Minor', pg_temp.d(27));
+insert into app.tasks (tenant_id, kind, record_type, record_id, record_number, assignee_id, due_at, note, ref)
+select pg_temp.k('tenant'), 'amendment-decide', 'document', pg_temp.k('SOP-018'), 'SOP-018', u, pg_temp.d(27), 'AR-001: approve or reject (priority 2)', (select id from app.amendment_requests where number = 'AR-001')
+from unnest(array[pg_temp.k('omar'), pg_temp.k('vic')]) as u;
 
 select app.audit('seed', 'Tenant', pg_temp.k('tenant')::text, 'Loaded demo data (sample records, import mode)');
 

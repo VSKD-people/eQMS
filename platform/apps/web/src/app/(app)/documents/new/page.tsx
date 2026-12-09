@@ -26,6 +26,9 @@ export default async function NewDocumentPage({ searchParams }: { searchParams: 
             <select className="select" id="no" name="ownerId" defaultValue={me.user.id}>
               {(users ?? [{ id: me.user.id, name: me.user.name, status: 'active' }] as { id: string; name: string; status: string }[]).filter((u) => u.status === 'active').map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select></div>
+          <div className="field"><label htmlFor="nog">Owning group (optional)</label>
+            <select className="select" id="nog" name="owningGroupId" defaultValue=""><option value="">None</option>{groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+            <div className="help">Told when someone requests an amendment.</div></div>
           <div className="field"><label htmlFor="np">Quality process</label><select className="select" id="np" name="process">{PROCESSES.map((p) => <option key={p}>{p}</option>)}</select></div>
           <div className="field full"><label htmlFor="ntg">Tags</label><input className="input" id="ntg" name="tags" placeholder="e.g. A.7.7, Clause 7.5" /><div className="help">Separate with commas.</div></div>
         </div>

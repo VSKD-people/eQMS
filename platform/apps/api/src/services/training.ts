@@ -11,13 +11,15 @@ export interface RecordRow {
   allocated_by: string | null; allocated_by_name: string | null; alloc_reason: string; assigned_at: Date; due_at: Date | null; completed_at: Date | null;
   statement: string | null; quiz_result: string | null; via: string | null; agreement_id: string | null; correction_of: string | null;
   correction_reason: string | null; no_retrain: boolean; closed_at: Date | null; closed_reason: string | null; effective_version: string | null; training_versions: string[] | null; corrected: boolean;
+  change_summary: string | null;
 }
 
 const RECORD_SELECT = `
   select r.*, u.name as user_name, a.name as allocated_by_name,
     (select v.version from app.document_versions v where v.document_id = r.document_id and v.state = 'Effective' limit 1) as effective_version,
     app.training_versions(r.document_id) as training_versions,
-    exists (select 1 from app.training_records c where c.correction_of = r.id) as corrected
+    exists (select 1 from app.training_records c where c.correction_of = r.id) as corrected,
+    (select v.summary from app.document_versions v where v.document_id = r.document_id and v.version = r.version) as change_summary
   from app.training_records r join app.users u on u.id = r.user_id left join app.users a on a.id = r.allocated_by`;
 
 const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
@@ -33,7 +35,9 @@ export function toApi(r: RecordRow) {
     allocatedBy: r.allocated_by ? { id: r.allocated_by, name: r.allocated_by_name ?? '' } : null, allocReason: r.alloc_reason,
     assignedAt: iso(r.assigned_at), dueAt: iso(r.due_at), completedAt: iso(r.completed_at), statement: r.statement, quizResult: r.quiz_result, via: r.via,
     agreementId: r.agreement_id, correctionOf: r.correction_of, correctionReason: r.correction_reason, noRetrain: r.no_retrain,
-    closedAt: iso(r.closed_at), closedReason: r.closed_reason, status: status(r)
+    closedAt: iso(r.closed_at), closedReason: r.closed_reason, status: status(r),
+    // What changed in this version, so trainees know what to look for.
+    changeSummary: r.change_summary
   };
 }
 
@@ -64,7 +68,8 @@ async function allocate(db: Db, doc: { id: string; number: string; title: string
   const rec = r[0];
   if (!rec) return false;
   await addTask(db, { kind: 'training', recordType: 'document', recordId: doc.id, recordNumber: doc.number, assigneeId: userId, dueAt: rec.due_at, ref: rec.id });
-  await notify(db, { to: [userId], kind: 'action', title: `New training: ${doc.number} ${doc.title} v${doc.version}`, body: reason, recordType: 'document', recordId: doc.id, href: `/training/${rec.id}` });
+  const changed = await maybe<{ summary: string }>(db, 'select summary from app.document_versions where document_id = $1 and version = $2', [doc.id, doc.version]);
+  await notify(db, { to: [userId], kind: 'action', title: `New training: ${doc.number} ${doc.title} v${doc.version}`, body: changed?.summary ? `${reason}. What changed: ${changed.summary}` : reason, recordType: 'document', recordId: doc.id, href: `/training/${rec.id}` });
   return true;
 }
 

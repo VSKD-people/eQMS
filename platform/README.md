@@ -22,10 +22,16 @@ and flows; the specs are in `../specs/`.
   every signer (author, reviewers, QA approvers, in order). Returns to the author at any point before signing; every
   transaction counted against the yearly allowance; cancel and decline back to draft; corrections as new
   transactions; signed PDF and Adobe Sign audit report stored.
+- Amendment requests before anyone drafts: anyone can ask for a change to a document (reason, priority 1 or 2, major
+  or minor); the owner or a Quality Manager approves it in VeQMS, naming who makes the change and who reviews it, or
+  rejects it with a note; an approved request starts the new version and completes when it is Effective. A register
+  of open, completed and rejected requests; requests raised by themselves for periodic reviews falling due.
 - CAPA and deviation closure through Adobe Sign. Every signature goes through Adobe Sign except read-and-understood
   training; change requests and the other sign-offs follow in later phases.
 - Read-and-understood training in the app: audiences per document, allocation, confirmation with optional quiz,
-  locked records, corrections as new records, matrix, reminders.
+  locked records, corrections as new records, matrix (with due and completion dates and author and reviewer markers),
+  per-person history, reminders. Trainees see what changed in the version. Groups managed in VeQMS too (with a CSV
+  import), for organisations without Entra ID provisioning yet.
 - SharePoint as the file store: authors write in Word in a Drafts library; each Effective version's locked PDF is
   published to a controlled library only VeQMS writes to; a delta sync raises integrity alerts for changes made
   outside VeQMS, and a nightly check re-hashes every published file. Mock mode for development.

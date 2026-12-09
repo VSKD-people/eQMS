@@ -293,3 +293,79 @@ test('10 · VP-001 is published to the controlled library; an outside edit raise
   await expect(vic.locator('main tbody tr', { hasText: /Integrity alert \(outside-change\): / })).toHaveCount(1);
   await expect(vic.locator('main tbody tr', { hasText: /Integrity alert \(outside-change\) resolved by Victoria/ })).toHaveCount(1);
 });
+
+test('11 · Amendment requests: Daniel asks, Victoria rejects; Omar approves AR-001, Jim makes the change, it is signed and AR-001 completes; Lucy sets up a group', async ({ browser }) => {
+  // Daniel asks for a correction to SOP-012. He can't decide his own request.
+  const daniel = await signIn(browser, 'daniel');
+  await daniel.goto('/documents/SOP-012');
+  await daniel.getByText('Request an amendment', { exact: true }).click();
+  await daniel.getByLabel('Request type').selectOption('Error or correction');
+  await daniel.getByLabel('Priority').selectOption('1');
+  await daniel.getByLabel(/What needs to change/).fill('Step 4.3 still names the old backup server.');
+  await daniel.getByRole('button', { name: 'Send request' }).click();
+  await expectOk(daniel, /AR-\d+ raised/);
+  const ar = (await daniel.locator('.breadcrumb span').last().textContent())!.trim();
+  await expect(daniel.locator('main')).toContainText('Waiting for a decision');
+  await expect(daniel.getByRole('button', { name: 'Record decision' })).toHaveCount(0);
+
+  // Victoria (Quality Manager) has it on Today, and rejects it with a note.
+  const vic = await signIn(browser, 'victoria');
+  await vic.goto('/today');
+  await vic.locator('main a', { hasText: 'Approve or reject' }).first().waitFor();
+  await vic.goto('/amendments');
+  await vic.getByRole('link', { name: ar }).click();
+  await vic.getByLabel(/Reject/).check();
+  await vic.getByLabel(/Note/).fill('Already corrected in v3.0, section 4.3.');
+  await vic.getByRole('button', { name: 'Record decision' }).click();
+  await expectOk(vic, 'Rejected');
+  await daniel.goto('/amendments?tab=rejected');
+  await expect(daniel.locator('main tr', { hasText: ar })).toContainText('Rejected');
+
+  // Omar owns SOP-018: he approves the seeded AR-001, giving the change to Jim with Carrie to review.
+  const omar = await signIn(browser, 'omar');
+  await omar.goto('/amendments');
+  await omar.getByRole('link', { name: 'AR-001' }).click();
+  await omar.getByLabel(/Who makes the change/).selectOption({ label: 'Jim Speir · IT Operations Lead' });
+  await omar.getByLabel(/Who reviews it/).selectOption({ label: 'Carrie Foreman' });
+  await omar.getByLabel(/Note/).fill('Agreed at the patch meeting.');
+  await omar.getByRole('button', { name: 'Record decision' }).click();
+  await expectOk(omar, 'Approved');
+  await expect(omar.locator('main')).toContainText('Jim Speir makes the change; Carrie Foreman reviews it.');
+
+  // Jim submits v1.2 with Carrie already chosen; Carrie reviews, Victoria approves (no retraining), all three sign.
+  const jim = await signIn(browser, 'jim');
+  await expectDocState(jim, 'SOP-018', 'Draft');
+  await jim.goto('/documents/SOP-018/submit');
+  await expect(jim.getByLabel(/Carrie Foreman/)).toBeChecked();
+  await jim.getByLabel('QA approver', { exact: true }).selectOption({ label: 'Victoria E.' });
+  await jim.getByRole('button', { name: 'Make the PDF' }).click();
+  await expectOk(jim, 'PDF made and locked');
+  await checkPdfAndSubmit(jim, 'SOP-018');
+  const carrie = await signIn(browser, 'carrie');
+  await markReviewed(carrie, 'SOP-018');
+  await approveDoc(vic, 'SOP-018', 'Adds the emergency route only; the routine steps people follow are unchanged.');
+  await mockSign(jim, '/documents/SOP-018', 'Authored');
+  await mockSign(carrie, '/documents/SOP-018', 'Reviewed');
+  await mockSign(vic, '/documents/SOP-018', 'Approved');
+  await expectDocState(vic, 'SOP-018', 'Effective');
+  await expect(vic.locator('.ctx-card').first()).toContainText('Next review');
+  await vic.goto('/amendments?tab=completed');
+  await expect(vic.locator('main tr', { hasText: 'AR-001' })).toContainText('Completed');
+
+  // Lucy (System Administrator) creates a group, adds Jim and Omar, and checks an import without changing anything.
+  const lucy = await signIn(browser, 'lucy');
+  await lucy.goto('/admin?tab=groups');
+  await lucy.getByLabel('Name').fill('Backup team');
+  await lucy.getByRole('button', { name: 'Create group' }).click();
+  await expectOk(lucy, 'Backup team created');
+  await lucy.getByLabel(/^Jim Speir/).check();
+  await lucy.getByLabel(/^Omar Haddad/).check();
+  await lucy.getByLabel('Reason').fill('Backup rota from January');
+  await lucy.getByRole('button', { name: 'Save members' }).click();
+  await expectOk(lucy, 'Members saved');
+  await lucy.getByLabel('Rows').fill('Group,Email\nBackup team,daniel.greenwood@veqms.example\nBackup team,nobody@veqms.example');
+  await lucy.getByRole('button', { name: 'Check', exact: true }).click();
+  await expectOk(lucy, /Check only, nothing changed: 1 of 2 rows/);
+  await lucy.goto('/admin?tab=audit&objectType=Group');
+  await expect(lucy.locator('main tbody tr', { hasText: 'Changed the members of Backup team' })).toHaveCount(1);
+});

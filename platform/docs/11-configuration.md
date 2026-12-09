@@ -52,6 +52,15 @@ The development persona sign-in is refused in pilot and production alike.
 | `ENTRA_TENANT_ID`, `ENTRA_WEB_CLIENT_ID`, `ENTRA_WEB_CLIENT_SECRET`, `ENTRA_API_SCOPE` | `AUTH_MODE=entra` | See [05 · Deployment](05-deployment-azure.md), step 3 |
 | `VEQMS_LOCAL` | plain-http testing on one machine only | Never on a real host, which serves HTTPS |
 
+## Settings in the app
+
+Kept per organisation in the database and changed in Administration → Settings (Quality Manager or System
+Administrator), each change audited with old and new values: the Adobe Sign allowance, the read-and-understood
+statement, training reminders, the amendment request targets (`priority1Days`, default 5; `priority2Days`, default 30)
+and the periodic review periods (`defaultReviewMonths`, default 12, and `reviewMonths` by document type, default work
+instructions 24). The amendment and review defaults came from the meeting of 1 December 2026 and are for Quality to
+confirm. A changed review period applies when the next version of a document becomes effective.
+
 ## What the placeholders mean for records
 
 - **Simulated signatures** are stored with source `simulated` (never `adobe`), and their signed PDF and audit report

@@ -60,6 +60,9 @@ export type Block = { t: 'h' | 'p'; x: string };
 export type DocumentDetail = {
   id: string; number: string; title: string; docType: string; state: string; classification: string; process: string; tags: string[];
   owner: Person; author: Person; effectiveAt: string | null; approvalDue: string | null;
+  owningGroup: { id: string; name: string } | null;   // told of amendment requests
+  firstIssuedAt: string | null; nextReviewAt: string | null;
+  amendments: { id: string; number: string; state: AmendmentState; priority: 1 | 2; reason: string; description: string; targetAt: string; raisedAt: string }[];
   versions: { id: string; version: string; kind: string; state: string; summary: string; createdAt: string; approvedAt: string | null; agreementId: string | null; migratedFrom: string | null;
     published: { status: string; webUrl: string | null; at: string | null } | null }[];
   draft: { webUrl: string | null; editedAt: string | null } | null;   // the Word file in the SharePoint Drafts library
@@ -70,7 +73,19 @@ export type DocumentDetail = {
   approvers: { user: Person; position: 1 | 2; status: string; decidedAt: string | null; retrain: boolean | null; retrainReason: string | null }[];
   audience: Audience;
   agreement: AgreementSummary | null;
-  can: { edit: boolean; submit: boolean; review: boolean; approve: boolean; sendBack: boolean; sign: boolean; cancel: boolean; newVersion: boolean; changeAudience: boolean };
+  can: { edit: boolean; submit: boolean; review: boolean; approve: boolean; sendBack: boolean; sign: boolean; cancel: boolean; newVersion: boolean; changeAudience: boolean;
+    requestAmendment: boolean; setOwningGroup: boolean };
+};
+
+// Amendment requests (GET /amendments, /amendments/:id).
+export type AmendmentState = 'Requested' | 'In progress' | 'Completed' | 'Rejected';
+export const AMENDMENT_REASONS = ['Periodic review', 'Process change', 'Error or correction', 'Regulatory or audit', 'Other'] as const;
+export type Amendment = {
+  id: string; number: string; document: { number: string; title: string }; versionAtRequest: string;
+  raisedBy: { id: string | null; name: string }; raisedAt: string; reason: string; description: string; priority: 1 | 2; size: 'Major' | 'Minor';
+  targetAt: string; overdue: boolean; state: AmendmentState; decidedBy: Person | null; decidedAt: string | null; decisionNote: string | null;
+  taskOwner: Person | null; reviewer: Person | null; newVersion: string | null; versionState: string | null; completedAt: string | null;
+  can?: { decide: boolean };
 };
 
 export type ApprovalPlan = { subject: string; signers: Signer[]; problems: string[]; allowance: Allowance };
@@ -90,11 +105,13 @@ export type TrainingRecord = {
   completedAt: string | null; statement: string | null; quizResult: string | null; via: string | null;
   agreementId: string | null; correctionOf: string | null; correctionReason: string | null; noRetrain: boolean;
   closedAt: string | null; closedReason: string | null; status: TrainingStatus;
+  changeSummary: string | null;   // what changed in this version
 };
 
 export type AuditEntry = { seq: number; at: string; actor: string; action: string; objectType: string; objectId: string; summary: string; before: unknown; after: unknown };
 
-export type MatrixCell = { status: 'Complete' | 'Assigned' | 'Overdue' | 'Superseded' | 'Not allocated' | 'Not required'; versionTrained: string | null; currentVersion: string; recordId: string | null };
+export type MatrixCell = { status: 'Complete' | 'Assigned' | 'Overdue' | 'Superseded' | 'Not allocated' | 'Not required'; versionTrained: string | null; currentVersion: string; recordId: string | null;
+  dueAt?: string | null; completedAt?: string | null; role?: 'author' | 'reviewer' | null };
 
 export type Matrix = {
   documents: { id: string; number: string; title: string; currentVersion: string }[];
@@ -104,5 +121,10 @@ export type Matrix = {
 
 export type UserRow = { id: string; name: string; email: string; jobTitle: string | null; status: string; roles: Role[]; groups: string[] };
 export type Group = { id: string; name: string; description: string | null; members: number };
-export type Settings = { signingAllowance: number; allowanceYearStartMonth: number; allowanceWarnAt: number; ackStatement: string; reminderDays: number[]; overdueRepeatDays: number };
+export type GroupDetail = { id: string; name: string; description: string | null; fromEntra: boolean;
+  members: { id: string; name: string; email?: string; jobTitle: string | null; status: string; addedAt: string }[];
+  owns: { number: string; title: string }[]; trains: { number: string; title: string }[] };
+export type GroupImport = { dryRun: boolean; rows: number; valid: number; groupsCreated: string[]; added: number | null; problems: string[] };
+export type Settings = { signingAllowance: number; allowanceYearStartMonth: number; allowanceWarnAt: number; ackStatement: string; reminderDays: number[]; overdueRepeatDays: number;
+  priority1Days: number; priority2Days: number; defaultReviewMonths: number; reviewMonths: Record<string, number> };
 export type Notification = { id: string; kind: string; title: string; body: string; href: string | null; createdAt: string; readAt: string | null };
