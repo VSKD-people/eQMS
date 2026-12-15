@@ -436,6 +436,23 @@ test('API flow: Adobe Sign approvals, training records, closures, SharePoint, ad
   await fails(sys((db) => db.query(`update app.amendment_requests set description = 'changed' where id = $1`, [rq3.id])), /cannot change/, 'what a request asks for never changes');
   await fails(sys((db) => db.query(`delete from app.amendment_requests where id = $1`, [rq3.id])), /permission denied|cannot be deleted/, 'requests are never deleted');
 
+  // Reviews due (the KSTARRS report): every open review, soonest first. SOP-012's, now due in 10 days, is "Due soon"
+  // and shows the request the daily job raised for it; a 30-day window leaves the later ones out; the register's
+  // classification rules apply (Daniel, Internal clearance, doesn't see the Confidential VEN-001).
+  const due = await as('vic', (db, me) => docs.reviewsDue(db, me, {}));
+  const sop12rv = due.find((r) => r.document.number === 'SOP-012');
+  ok(due.length >= 5 && due.every((r, i) => i === 0 || due[i - 1]!.dueAt <= r.dueAt) && sop12rv?.status === 'Due soon' && sop12rv.amendment?.number === auto[0].number && sop12rv.amendment.forReview === true,
+    `reviews due: ${due.length} open reviews, soonest first; SOP-012 due soon, covered by ${sop12rv?.amendment?.number}`);
+  // SOP-018 v1.2 became Effective above: its new review is open beside the earlier version's, which says so.
+  const s18 = due.filter((r) => r.document.number === 'SOP-018');
+  ok(s18.length === 2 && s18[0]!.laterReview === s18[1]!.number && s18[1]!.laterReview === null, `SOP-018: ${s18[0]?.number} marked as the earlier version's review, ${s18[1]?.number} the current one`);
+  const due30 = await as('vic', (db, me) => docs.reviewsDue(db, me, { within: 30 }));
+  ok(due30.length >= 1 && due30.length < due.length && due30.every((r) => r.daysLeft <= 30), `within 30 days: ${due30.length} of ${due.length}`);
+  const duePol = await as('vic', (db, me) => docs.reviewsDue(db, me, { type: 'Policy' }));
+  ok(duePol.length >= 1 && duePol.every((r) => r.document.docType === 'Policy'), `filtered by type: ${duePol.length} policies`);
+  const dueDan = await as('daniel', (db, me) => docs.reviewsDue(db, me, {}));
+  ok(due.some((r) => r.document.number === 'VEN-001') && !dueDan.some((r) => r.document.number === 'VEN-001'), 'a Confidential document’s review is hidden from someone without the clearance');
+
   console.log('Admin, email, register, audit');
   await as('hannah', async (db) => admin.setStatus(db, (await people(db, [ids.jake!]))[0]!, 'left', 'Left the company'));
   const jake = await sys((db) => one<any>(db, `select status, sessions_revoked_at, (select count(*)::int from app.training_records where user_id = $1 and completed_at is null and closed_at is null) as open from app.users where id = $1`, [ids.jake]));

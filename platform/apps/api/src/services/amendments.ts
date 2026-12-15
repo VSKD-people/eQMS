@@ -6,6 +6,7 @@
 // when that version is Effective. A periodic review falling due raises a request by itself; the request is linked to the
 // review but doesn't record its outcome, which is an Adobe Sign sign-off built with the periodic review screens (Phase 2).
 import { rows, one, maybe, type Db } from '@veqms/db';
+import { REVIEW_REQUEST_DAYS } from '@veqms/domain';
 import type { SharePoint } from '../integrations/sharepoint.ts';
 import { badRequest, conflict, forbidden, notFound } from '../lib/http.ts';
 import { people, person, type Person } from '../lib/people.ts';
@@ -152,8 +153,8 @@ export async function housekeeping(db: Db): Promise<{ overdue: number; raisedFor
     await db.query('update app.amendment_requests set overdue_notified_at = now() where id = $1', [a.id]);
   }
   const due = await rows<{ review_id: string; due_at: Date }>(db, `select pr.id as review_id, pr.due_at from app.periodic_reviews pr join app.documents d on d.id = pr.document_id
-    where pr.state = 'Open' and pr.due_at < now() + interval '30 days' and d.state <> 'Obsolete'
-      and not exists (select 1 from app.amendment_requests a where a.document_id = pr.document_id and (a.state in ('Requested', 'In progress') or a.periodic_review_id = pr.id))`);
+    where pr.state = 'Open' and pr.due_at < now() + make_interval(days => $1::int) and d.state <> 'Obsolete'
+      and not exists (select 1 from app.amendment_requests a where a.document_id = pr.document_id and (a.state in ('Requested', 'In progress') or a.periodic_review_id = pr.id))`, [REVIEW_REQUEST_DAYS]);
   let raised = 0;
   for (const p of due) {
     const d = await one<DocRow>(db, 'select d.* from app.documents d join app.periodic_reviews pr on pr.document_id = d.id where pr.id = $1', [p.review_id]);

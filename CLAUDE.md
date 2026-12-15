@@ -197,9 +197,12 @@ the documentation set is `platform/docs/01` to `12`. The prototype stays the ref
   approves (which starts the new version and names who makes the change and who reviews it) or rejects with a note. It's
   a decision in VeQMS, audited, not an Adobe Sign signature. The request completes when that version is Effective.
   Register at `/amendments`; the daily job flags overdue requests and raises one for each periodic review due within
-  30 days. Documents have an owning group; Administration has a Groups tab (members, CSV import, Entra groups
-  read-only). Settings hold the targets (priority 1: 5 days, priority 2: 30 days) and review periods (work instructions
-  24 months, everything else 12), all placeholders to confirm. The prototype (`veqms/`) doesn't have these yet.
+  30 days (`REVIEW_REQUEST_DAYS`). Documents → Reviews due (`/documents/reviews`, `GET /reviews-due`) lists open
+  periodic reviews soonest first with the request covering each; the training matrix's Excel and PDF exports carry the
+  due and completion dates and the author and reviewer markers. Documents have an owning group; Administration has a
+  Groups tab (members, CSV import, Entra groups read-only). Settings hold the targets (priority 1: 5 days, priority 2:
+  30 days) and review periods (work instructions 24 months, everything else 12), all placeholders to confirm. The
+  prototype (`veqms/`) doesn't have these yet.
 - Status: built with the real packages (Next.js 16, zod 4, lockfile committed); every check, the eleven UAT browser
   scenarios and the pilot browser test pass; the Bicep compiles. Not yet run: anything in Azure, Entra sign-in, live Adobe Sign, live SharePoint,
   Graph email.

@@ -132,10 +132,11 @@ export async function stampSigned(original: Uint8Array, lines: string[]): Promis
 }
 
 // Report tables (PDF export), stamped with who generated them and when.
-export async function tablePdf(title: string, rows: (string | number | null)[][], stamp: { at: Date; by: string }): Promise<Uint8Array> {
+export async function tablePdf(title: string, rows: (string | number | null)[][], stamp: { at: Date; by: string; note?: string }): Promise<Uint8Array> {
   const w = await start();
   w.text(title, 14, { bold: true, gap: 2 });
-  w.text(`Generated ${stamp.at.toISOString().replace('T', ' ').slice(0, 19)} UTC by ${stamp.by}`, 9, { gap: 10 });
+  w.text(`Generated ${stamp.at.toISOString().replace('T', ' ').slice(0, 19)} UTC by ${stamp.by}`, 9, { gap: stamp.note ? 4 : 10 });
+  if (stamp.note) w.text(stamp.note, 8, { gap: 10 });
   const [head, ...body] = rows;
   if (head) w.text(head.join(' | '), 8, { bold: true, gap: 2 });
   for (const r of body) w.text(r.map((c) => (c === null ? '' : String(c))).join(' | '), 8, { gap: 2 });

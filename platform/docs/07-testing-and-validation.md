@@ -4,9 +4,9 @@
 
 | Suite | What it proves | Run |
 |---|---|---|
-| Domain unit tests (`packages/domain/test`) | Signing plan and segregation of duties, allowance years, training status, Adobe Sign webhook checks, Excel writer, Word writer: 16 tests | `npm test --workspace @veqms/domain` |
+| Domain unit tests (`packages/domain/test`) | Signing plan and segregation of duties, allowance years, training status, Adobe Sign webhook checks, Excel writer, Word writer, the training matrix export text: 17 tests | `npm test --workspace @veqms/domain` |
 | Database invariants (`packages/db/test/001_invariants.sql`) | Row-level security, no deletes, audit chain and tamper detection, IP and device kept apart and purged, training-record locks, import mode refused for the API, agreement rules, allowance, version locks (content, locked PDF, checks, retraining decision, change request), insert-only signatures, gap-free numbers, SharePoint (published file, sync runs, integrity alerts), pilot placeholders, amendment requests (what was asked fixed, decision once, rejection needs a note, closed is final): 12 groups and the closing chain check | `npm run db:test` (needs `psql` and PostgreSQL 16) |
-| API flow (`apps/api/test/flow.test.ts`) | The services against a freshly seeded database as `veqms_app`: the amendment flow (change request, locked PDF and its four checks at submit, review, approval in VeQMS with the retraining decision, returns to the author, the agreement sent on the last approval), signing in order, complete, cancel, decline, correction transactions, no-retraining versions, closures, status sync as from Adobe Sign (including a rejection reported as cancelled), open-before-confirm, quiz, locks, corrections, leavers, email queue, allowance refusal, audit chain and anchor; SharePoint in mock mode (publishing, superseded files, the sync, integrity alerts, the hash check, failed publishing) and the live Word path with Graph faked (Word file, conversion with the signature page, change checks), a restart when a change token expires, and signatures recorded as simulated under mock Adobe Sign and as Adobe Sign when live; amendment requests (who decides, approval starting the version with its task owner and reviewer, rejection, one version at a time, completion when Effective, notifications, the register, overdue flags, requests raised for periodic reviews due) and groups (create, members, CSV import with a check-only run, the owning group told of requests), first issue and next review dates, and the change summary on training records: 164 checks | `DATABASE_URL=… npm test --workspace @veqms/api` after migrate and seed |
+| API flow (`apps/api/test/flow.test.ts`) | The services against a freshly seeded database as `veqms_app`: the amendment flow (change request, locked PDF and its four checks at submit, review, approval in VeQMS with the retraining decision, returns to the author, the agreement sent on the last approval), signing in order, complete, cancel, decline, correction transactions, no-retraining versions, closures, status sync as from Adobe Sign (including a rejection reported as cancelled), open-before-confirm, quiz, locks, corrections, leavers, email queue, allowance refusal, audit chain and anchor; SharePoint in mock mode (publishing, superseded files, the sync, integrity alerts, the hash check, failed publishing) and the live Word path with Graph faked (Word file, conversion with the signature page, change checks), a restart when a change token expires, and signatures recorded as simulated under mock Adobe Sign and as Adobe Sign when live; amendment requests (who decides, approval starting the version with its task owner and reviewer, rejection, one version at a time, completion when Effective, notifications, the register, overdue flags, requests raised for periodic reviews due) and groups (create, members, CSV import with a check-only run, the owning group told of requests), first issue and next review dates, the change summary on training records, and the reviews due list (soonest first, the request covering each, an earlier version's review marked, the 30-day window, the type filter, classification): 169 checks | `DATABASE_URL=… npm test --workspace @veqms/api` after migrate and seed |
 | Config (`apps/api/test/config.test.ts`) | Development, pilot and production rules: which placeholders each allows: 13 checks | `npm test --workspace @veqms/api` (no database needed) |
 | Email and password sign-in (`apps/api/test/local-auth.test.ts`) | Through the API in its own organisation: one refusal message for every cause, temporary passwords changed first, the password rule, lockout, resets, sessions ending, leavers refused, audit entries, tampered tokens: 25 checks | as the API flow test |
 | Pilot placeholders (`apps/api/test/pilot.test.ts`) | Files in the database (write-once) and SharePoint off: 9 checks | as the API flow test |
@@ -94,6 +94,13 @@ review period per document type and the Quality manual type. Passing: type-check
 the eleven UAT scenarios (scenario 11 added) on a fresh development stack; and the pilot browser test (with an
 amendment request and a group import added) on `docker-compose.pilot.yml`.
 
+Then, on 15 December 2026, the training matrix exports gained the dates and the author and reviewer markers (and follow
+"Outstanding only"), and Documents → Reviews due lists open periodic reviews with the request covering each (also as
+Excel and PDF). Passing: type-check and build; the domain tests (17); all 12 invariant groups and the chain check; the
+config (13), sign-in (25), pilot (9), flow (169) and webhook (12) tests; and the eleven UAT scenarios (scenario 9
+extended) on a fresh development stack. The exported files were opened and read back (openpyxl for Excel, pdftotext
+for PDF). The pilot browser test wasn't rerun: neither change touches the pilot path.
+
 ## Before go-live
 
 1. **CI green** with real packages, lockfile committed.
@@ -130,7 +137,9 @@ Use the demo seed (`npm run db:seed`, never in production). Personas sign in wit
 7. Lucy (System Administrator) revokes Jake's access: his sessions end and his open training closes. Lucy can't give
    herself Approver.
 8. Fraser (auditor) opens the audit trail and verifies the chain; any change he tries is refused.
-9. Export each report as Excel and PDF; each shows when and by whom it was generated, and the export is logged.
+9. Export each report as Excel and PDF, including the training matrix (also with "Outstanding only") and the reviews
+   due list; each shows when and by whom it was generated, and the export is logged. Victoria opens Reviews due from the
+   documents register: POL-001 and VEN-001 are listed with their review numbers, and nothing is due within 30 days.
 10. Victoria syncs SharePoint: VP-001 v1.0 is published to the controlled library. She simulates an outside edit of
     its file (mock only) and syncs again: an integrity alert appears. She resolves it with a note; the alert and its
     resolution are in the audit trail.

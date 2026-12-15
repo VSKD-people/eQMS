@@ -69,6 +69,26 @@ export function matrixCell(
   return null;
 }
 
+// Cells that still need someone to act: due, overdue, trained only on an earlier version, or missing a record.
+export const MATRIX_OUTSTANDING: readonly MatrixStatus[] = ['Assigned', 'Overdue', 'Not allocated', 'Superseded'];
+
+// One matrix cell as text, for the Excel and PDF exports: the status, the date that matters (completed, or due) as a
+// UTC date, and the author or reviewer marker. An audit asked for the dates, not only ticks and crosses.
+export function matrixCellText(c: MatrixCell | null | undefined): string {
+  if (!c) return '';
+  const day = (iso: string | null | undefined) => (iso ? new Date(iso).toISOString().slice(0, 10) : '');
+  const join = (...parts: string[]) => parts.filter(Boolean).join(', ');
+  const role = c.role ?? '';
+  switch (c.status) {
+    case 'Complete': return join(`Complete v${c.versionTrained ?? c.currentVersion}`, day(c.completedAt), role);
+    case 'Assigned': return join(c.dueAt ? `Due ${day(c.dueAt)}` : 'Due', role);
+    case 'Overdue': return join('Overdue', c.dueAt ? `due ${day(c.dueAt)}` : '', role);
+    case 'Superseded': return `Old version v${c.versionTrained ?? '?'}`;
+    case 'Not allocated': return 'Missing';
+    default: return 'Not required';
+  }
+}
+
 export function dueDate(from: Date, days: number): Date {
   return new Date(from.getTime() + Math.max(1, Math.round(days)) * 86_400_000);
 }

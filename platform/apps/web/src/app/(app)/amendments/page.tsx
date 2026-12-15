@@ -36,7 +36,7 @@ export default async function AmendmentsPage({ searchParams }: { searchParams: P
             </tr>
           ))}</tbody></table></div>
       ) : <Empty title="No requests here" text="Raise a request from the document it’s about: Documents, open the document, then Request an amendment." />}
-      <p className="small muted mt-16">Priority 1 requests have a short target and priority 2 a longer one (set in Administration, Settings). A periodic review that falls due raises a request by itself.</p>
+      <p className="small muted mt-16">Priority 1 requests have a short target and priority 2 a longer one (set in Administration, Settings). A periodic review that falls due raises a request by itself; see <a href="/documents/reviews">Reviews due</a>.</p>
     </>
   );
 }

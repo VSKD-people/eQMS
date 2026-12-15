@@ -3,6 +3,7 @@ import { getMe, has, load } from '@/lib/page';
 import type { Group, Matrix, MatrixCell } from '@/lib/types';
 import { chipClass, fmtShort, qs } from '@/lib/format';
 import { Empty, ReportButtons } from '@/components/ui';
+import { MATRIX_OUTSTANDING } from '@veqms/domain';
 import { TrainingNav } from '../TrainingNav';
 
 export const metadata = { title: 'Training matrix' };
@@ -12,7 +13,6 @@ const SHORT: Record<MatrixCell['status'], string> = {
 };
 
 const ROLE: Record<string, string> = { author: 'A', reviewer: 'R' };
-const OUTSTANDING: MatrixCell['status'][] = ['Assigned', 'Overdue', 'Not allocated', 'Superseded'];
 
 // Each cell: the status, the date that matters (due, or completed), and A or R when the person wrote or reviewed the
 // version (their training record comes from signing it).
@@ -47,13 +47,13 @@ export default async function MatrixPage({ searchParams }: { searchParams: Promi
     else if (c.status === 'Not allocated' || c.status === 'Superseded') counts.missing++;
   }
   // Outstanding only: people with something still to do, and documents someone still has to do.
-  const todo = (pid: string, did: string) => OUTSTANDING.includes(m.cells[pid]?.[did]?.status as MatrixCell['status']);
+  const todo = (pid: string, did: string) => MATRIX_OUTSTANDING.includes(m.cells[pid]?.[did]?.status as MatrixCell['status']);
   const people = outstanding ? m.people.filter((p) => m.documents.some((d) => todo(p.id, d.id))) : m.people;
   const documents = outstanding ? m.documents.filter((d) => people.some((p) => todo(p.id, d.id))) : m.documents;
   return (
     <>
       <div className="page-head"><div><h1>Training</h1><div className="sub">Who has trained on the current version of each document.</div></div>
-        <ReportButtons href={`/reports/training-matrix${qs({ group })}`} /></div>
+        <ReportButtons href={`/reports/training-matrix${qs({ group, show: outstanding ? 'outstanding' : undefined })}`} /></div>
       <TrainingNav current="/training/matrix" org />
       <form method="get" className="toolbar" role="search">
         <label htmlFor="f-group" className="small">Group</label>
@@ -78,7 +78,7 @@ export default async function MatrixPage({ searchParams }: { searchParams: Promi
               {documents.map((d) => <Cell key={d.id} c={m.cells[p.id]?.[d.id] ?? null} />)}</tr>
           ))}</tbody></table></div>
       ) : <Empty title="Nothing to show" text={outstanding ? 'Nobody in this group has training outstanding.' : 'No one in this group has training allocated.'} />}
-      <p className="small muted mt-16">Dates are the due date for open training and the completion date for done training. A and R mark the author and reviewers of the version: their training record comes from signing it. “Old version” means the person trained on an earlier version and has not yet confirmed the current one. “Missing” means the document’s audience includes them but no record exists; tell the Quality Manager.</p>
+      <p className="small muted mt-16">Dates are the due date for open training and the completion date for done training. A and R mark the author and reviewers of the version: their training record comes from signing it. “Old version” means the person trained on an earlier version and has not yet confirmed the current one. “Missing” means the document’s audience includes them but no record exists; tell the Quality Manager. The Excel and PDF exports carry the same dates and markers, and follow the group and “Outstanding only” choices.</p>
     </>
   );
 }

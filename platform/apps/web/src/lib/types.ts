@@ -33,6 +33,15 @@ export type DocumentSummary = {
   owner: Person; currentVersion: string; effectiveVersion: string | null; updatedAt: string;
 };
 
+// GET /reviews-due: open periodic reviews, soonest first.
+export type ReviewDue = {
+  id: string; number: string; dueAt: string; daysLeft: number; status: 'Overdue' | 'Due soon' | 'Upcoming'; reviewer: Person;
+  document: { id: string; number: string; title: string; docType: string; state: string; classification: string };
+  owner: Person; owningGroup: string | null; effectiveVersion: string | null; issuedAt: string | null;
+  amendment: { id: string; number: string; state: string; forReview: boolean } | null;
+  laterReview: string | null; // set: this review is for an earlier version, and laterReview is the current version's
+};
+
 export type Audience = { groups: string[]; roles: Role[]; users: Person[]; daysToComplete: number; quiz: boolean };
 
 export type Signer = {

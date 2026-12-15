@@ -4,7 +4,7 @@
 // A reviewer or approver can return the draft to its author at any point before signing.
 import { createHash } from 'node:crypto';
 import { rows, one, maybe, type Db } from '@veqms/db';
-import { DOC_TYPES, can, canBeApprover, docx, verificationComplete, type Role, type Verification } from '@veqms/domain';
+import { DOC_TYPES, REVIEW_REQUEST_DAYS, can, canBeApprover, docx, verificationComplete, type Role, type Verification } from '@veqms/domain';
 import type { Storage } from '../integrations/storage.ts';
 import type { SharePoint } from '../integrations/sharepoint.ts';
 import { checkPlan, documentPlan, renderDocumentPdf, signerLines } from './plans.ts';
@@ -100,6 +100,49 @@ export async function list(db: Db, me: Person, f: { state?: string; type?: strin
     id: d.id, number: d.number, title: d.title, docType: d.doc_type, state: d.state, classification: d.classification,
     owner: { id: d.owner_id, name: d.owner_name }, currentVersion: d.current_version, effectiveVersion: d.effective_version, updatedAt: new Date(d.updated_at).toISOString()
   }));
+}
+
+// Documents due for their periodic review (the KSTARRS report the quality lead pulls today): every open review,
+// soonest first, with the document's owner and owning group, its Effective version and when it was issued, and the
+// amendment request that covers it (the one raised for this review, or any open one on the document). within: only
+// reviews due within that many days, overdue ones included. Obsolete documents are left out; the classification
+// rules of the register apply.
+export async function reviewsDue(db: Db, me: Person, f: { within?: number; type?: string }) {
+  const list = await rows<{ id: string; number: string; due_at: Date; reviewer_id: string; reviewer_name: string; document_id: string; document_number: string; title: string;
+    doc_type: string; document_state: string; classification: string; owner_id: string; owner_name: string; group_name: string | null; effective_version: string | null;
+    issued_at: Date | null; amendment: { id: string; number: string; state: string; forReview: boolean } | null; later_review: string | null; involved: boolean }>(db, `
+    select pr.id, pr.number, pr.due_at, pr.reviewer_id, ru.name as reviewer_name, d.id as document_id, d.number as document_number, d.title, d.doc_type,
+      d.state as document_state, d.classification, d.owner_id, ou.name as owner_name, g.name as group_name, ev.version as effective_version, ev.approved_at as issued_at,
+      -- A review of an earlier version stays open when a new version becomes Effective (its outcome is signed with the
+      -- review screens); the new version's review is the one due later.
+      (select r2.number from app.periodic_reviews r2 where r2.document_id = pr.document_id and r2.state = 'Open' and r2.due_at > pr.due_at order by r2.due_at desc limit 1) as later_review,
+      (select json_build_object('id', a.id, 'number', a.number, 'state', a.state, 'forReview', a.periodic_review_id is not distinct from pr.id) from app.amendment_requests a
+        where a.document_id = d.id and (a.periodic_review_id = pr.id or a.state in ('Requested', 'In progress'))
+        order by (a.periodic_review_id is not distinct from pr.id) desc, a.raised_at desc limit 1) as amendment,
+      (d.owner_id = $3 or d.author_id = $3 or exists (select 1 from app.document_reviewers r where r.document_id = d.id and r.user_id = $3)
+        or exists (select 1 from app.document_approvers a where a.document_id = d.id and a.user_id = $3)) as involved
+    from app.periodic_reviews pr
+      join app.documents d on d.id = pr.document_id
+      join app.users ou on ou.id = d.owner_id
+      join app.users ru on ru.id = pr.reviewer_id
+      left join app.groups g on g.id = d.owning_group_id
+      left join lateral (select v.version, v.approved_at from app.document_versions v where v.document_id = d.id and v.state = 'Effective' limit 1) ev on true
+    where pr.state = 'Open' and d.state <> 'Obsolete'
+      and ($1::int is null or pr.due_at < now() + make_interval(days => $1::int))
+      and ($2::text is null or d.doc_type = $2)
+    order by pr.due_at, d.number`, [f.within ?? null, f.type ?? null, me.id]);
+  const now = Date.now();
+  return list.filter((r) => canSee(me, r.classification, r.involved)).map((r) => {
+    const daysLeft = Math.ceil((new Date(r.due_at).getTime() - now) / 86_400_000);
+    return {
+      id: r.id, number: r.number, dueAt: new Date(r.due_at).toISOString(), daysLeft,
+      status: (daysLeft < 0 ? 'Overdue' : daysLeft <= REVIEW_REQUEST_DAYS ? 'Due soon' : 'Upcoming') as 'Overdue' | 'Due soon' | 'Upcoming',
+      reviewer: { id: r.reviewer_id, name: r.reviewer_name },
+      document: { id: r.document_id, number: r.document_number, title: r.title, docType: r.doc_type, state: r.document_state, classification: r.classification },
+      owner: { id: r.owner_id, name: r.owner_name }, owningGroup: r.group_name, effectiveVersion: r.effective_version,
+      issuedAt: r.issued_at ? new Date(r.issued_at).toISOString() : null, amendment: r.amendment, laterReview: r.later_review
+    };
+  });
 }
 
 export async function detail(db: Db, me: Person, number: string, agreementSummary: (db: Db, recordId: string) => Promise<unknown>) {

@@ -28,6 +28,12 @@ export function documentRoutes(api: FastifyInstance, ctx: Ctx): void {
 
   api.get('/document-types', async () => DOC_TYPES);
 
+  // Documents due for their periodic review, soonest first. within: days ahead (overdue ones always included).
+  api.get('/reviews-due', (req) => ctx.run(req, (db, me) => {
+    const q = query({ within: z.coerce.number().int().min(0).max(3660).optional(), type: z.string().max(40).optional() }, req.query);
+    return docs.reviewsDue(db, me, q);
+  }));
+
   api.post('/documents', (req) => ctx.run(req, (db, me) => {
     const b = body(z.object({
       docType: z.string(), title: z.string().min(3).max(200), classification: z.enum(['Public', 'Internal', 'Confidential', 'Restricted']),

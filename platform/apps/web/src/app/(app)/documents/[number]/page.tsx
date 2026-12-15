@@ -86,7 +86,7 @@ export default async function DocumentPage({ params, searchParams }: Props) {
                 <p className="small muted mt-8">This opens a change request for the new version. v{d.current.version} stays effective until the new version’s Adobe Sign agreement completes. For a change someone else asks for, use an amendment request.</p>
               </form></details>) : null}
           {d.can.requestAmendment ? (
-            <details><summary className="btn-link" style={{ padding: 0 }}>Request an amendment</summary>
+            <details id="request-amendment"><summary className="btn-link" style={{ padding: 0 }}>Request an amendment</summary>
               <form action={raiseAmendment.bind(null, d.number)} className="mt-8">
                 <div className="form-grid">
                   <div className="field"><label htmlFor="ar-reason">Request type</label>

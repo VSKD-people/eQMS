@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   planDocumentAgreement, planClosureAgreement, verificationComplete, currentOrder, documentSubject,
-  allowanceYear, allowanceState, ackStatement, inAudience, trainingStatus, matrixCell, can, canBeApprover,
+  allowanceYear, allowanceState, ackStatement, inAudience, trainingStatus, matrixCell, matrixCellText, MATRIX_OUTSTANDING, can, canBeApprover,
   secretMatches, webhookEcho, mapAgreementStatus, participantEvent, xlsx, docx, type UserRef, type Audience
 } from '../src/index.ts';
 
@@ -110,6 +110,18 @@ test('matrix cell shows superseded training and missing allocations', () => {
   const authored = { ...done30, id: 'a', version: '3.1', allocReason: 'Approval agreement (authored)' };
   assert.equal(matrixCell(u, a, '3.1', [authored], ['3.1'])?.role, 'author');
   assert.equal(matrixCell(u, a, '3.1', [{ ...authored, allocReason: 'Approval agreement (reviewed)' }], ['3.1'])?.role, 'reviewer');
+});
+
+test('matrix export text carries the dates and the author or reviewer marker', () => {
+  const c = { versionTrained: null, currentVersion: '3.1', recordId: 'r' };
+  assert.equal(matrixCellText({ ...c, status: 'Complete', versionTrained: '3.1', completedAt: '2026-06-25T09:00:00Z', role: 'author' }), 'Complete v3.1, 2026-06-25, author');
+  assert.equal(matrixCellText({ ...c, status: 'Complete', versionTrained: '3.0', completedAt: null, role: 'reviewer' }), 'Complete v3.0, reviewer');
+  assert.equal(matrixCellText({ ...c, status: 'Assigned', dueAt: '2026-12-20T00:00:00Z' }), 'Due 2026-12-20');
+  assert.equal(matrixCellText({ ...c, status: 'Overdue', dueAt: '2026-06-22T00:00:00Z' }), 'Overdue, due 2026-06-22');
+  assert.equal(matrixCellText({ ...c, status: 'Superseded', versionTrained: '2.1' }), 'Old version v2.1');
+  assert.equal(matrixCellText({ ...c, status: 'Not allocated' }), 'Missing');
+  assert.equal(matrixCellText(null), '');
+  assert.deepEqual([...MATRIX_OUTSTANDING].sort(), ['Assigned', 'Not allocated', 'Overdue', 'Superseded']);
 });
 
 test('permissions: auditor read-only, admin cannot manage training', () => {
