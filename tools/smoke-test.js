@@ -1,12 +1,13 @@
 /*
   VeQMS smoke test.
   Paste into the browser console on http://localhost:4173 (or run it with a browser tool).
-  Renders every page and record as every active persona, opens the document-flow drawers (submit, approve,
-  return, the Word stand-in editor, review), the training drawers and the integrity-alert drawer wherever that
+  Renders every page and record as every active persona (amendment requests and the reviews due list included),
+  opens the document-flow drawers (submit, approve, return, the Word stand-in editor, review), the amendment request
+  drawers (raise, decide), the owning group drawer, the training drawers and the integrity-alert drawer wherever that
   persona may use them, reports anything that fails, checks the audit hash chain, then puts you back on the
   page and persona you started with. It doesn't change any records. Opening a Restricted document adds one
   "read" audit entry, which the app logs on purpose.
-  Last run on this build (fresh data): 13 personas, 4,433 renders, 23 drawers, 0 errors, audit chain valid.
+  Last run on this build (fresh data): 13 personas, 5,005 renders, 233 drawers, 0 errors, audit chain valid.
 */
 (function () {
   var Q = window.Q;
@@ -26,7 +27,9 @@
   var pages = [].concat(
     ['/today', '/today?f=overdue', '/today?f=upcoming', '/tasks', '/documents', '/documents?state=Signing', '/documents?state=In%20approval', '/documents?type=User%20access%20review'],
     withTabs('/training', ['my', 'matrix', 'records', 'audiences']),
-    ['/training?tab=records&u=u-vic', '/training?tab=records&d=SOP-012&all=1', '/training?tab=matrix&g=IT%20team'],
+    ['/training?tab=records&u=u-vic', '/training?tab=records&d=SOP-012&all=1', '/training?tab=matrix&g=IT%20team', '/training?tab=matrix&show=outstanding', '/training?tab=matrix&g=Support%20team&show=outstanding'],
+    withTabs('/amendments', ['open', 'completed', 'rejected', 'all']),
+    ['/amendments?tab=all&doc=POL-004', '/documents/reviews', '/documents/reviews?within=30', '/documents/reviews?within=0', '/documents/reviews?type=Policy'],
     ['/approvals', '/approvals?tab=transactions', '/approvals?tab=register', '/approvals?year=all&st=cancelled', '/approvals?year=all&st=declined'],
     ['/changes', '/changes?view=board'],
     withTabs('/reviews', ['mine', 'org']),
@@ -38,6 +41,7 @@
     ['/help', '/search?q=access', '/raise'],
     withTabs('/admin/users', ['users', 'requests', 'review', 'delegations']),
     withTabs('/admin/automations', ['rules', 'runs', 'failed', 'log']),
+    ['/admin/groups', '/admin/groups?group=Document%20controllers', '/admin/groups?group=IT%20team'],
     ['/admin/audit', '/admin/sharepoint', '/admin/integrations', '/admin/templates', '/admin/workflows', '/admin/settings']
   );
   var TABS = {
@@ -53,6 +57,7 @@
   });
   Object.keys(Q.S.reviews).forEach(function (id) { records.push('/reviews/' + id); });
   Q.S.tasks.forEach(function (t) { records.push('/task/' + t.id); });
+  Object.keys(Q.S.amendments).forEach(function (id) { records.push('/amendments/' + id); });
 
   function show(path) {
     history.replaceState(null, '', '#' + path);
@@ -86,7 +91,10 @@
       if (Q.wf.doc.canReturn(d)) openDrawer('doc-sendback', k);
       if (!ro && d.state === 'In review' && d.reviewers.some(function (r) { return r.u === u.id && r.status === 'Pending'; })) openDrawer('doc-review', k);
       if (!ro && d.state === 'In approval' && d.approvers.some(function (a) { return a.u === u.id && a.status === 'To approve'; })) openDrawer('doc-approve', k);
+      if (Q.wf.ar.canRaise(d)) openDrawer('ar-raise', k);
+      if (Q.wf.doc.canSetGroup(d)) openDrawer('doc-group', k);
     });
+    Object.keys(Q.S.amendments).forEach(function (id) { if (Q.wf.ar.canDecide(Q.S.amendments[id])) openDrawer('ar-decide', id); });
     if (!ro) Q.S.assignments.filter(function (a) { return a.user === u.id && Q.trOpen(a); }).forEach(function (a) { openDrawer('train-start', a.id); });
     if (Q.sp.canResolve()) Q.sp.openAlerts().forEach(function (a) { openDrawer('sp-resolve', a.id); });
   }

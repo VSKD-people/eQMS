@@ -139,6 +139,20 @@ window.Q = window.Q || {};
   Q.pct = function (a, b) { return b ? Math.round((a / b) * 100) : 0; };
   Q.debounce = function (fn, ms) { var t; return function () { var a = arguments, s = this; clearTimeout(t); t = setTimeout(function () { fn.apply(s, a); }, ms); }; };
 
+  // Reads pasted CSV (quoted fields allowed) into rows of trimmed cells.
+  Q.parseCsv = function (text) {
+    var rows = [], row = [], cell = '', q = false, s = String(text || '');
+    for (var i = 0; i < s.length; i++) {
+      var c = s[i];
+      if (q) { if (c === '"' && s[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+      else if (c === '"') q = true;
+      else if (c === ',') { row.push(cell.trim()); cell = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && s[i + 1] === '\n') i++; row.push(cell.trim()); rows.push(row); row = []; cell = ''; }
+      else cell += c;
+    }
+    if (cell || row.length) { row.push(cell.trim()); rows.push(row); }
+    return rows;
+  };
   Q.csv = function (rows) {
     return rows.map(function (r) {
       return r.map(function (c) {

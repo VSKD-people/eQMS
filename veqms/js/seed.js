@@ -12,10 +12,10 @@
 
   Q.seed = function () {
     var S = {
-      version: 12,
+      version: 13,
       seededAt: new Date().toISOString(),
       session: { userId: 'u-vic', signedInAt: D(0, 8, 2) },
-      counters: { POL: 10, SOP: 21, WI: 4, FRM: 8, REG: 3, PLN: 2, SOA: 2, SPEC: 1, VEN: 1, VP: 1, VR: 0, UAR: 0, RA: 0, AS: 0, IA: 2, CR: 21, QE: 17, CAPA: 9, OBS: 23, PR: 37, TR: 5, TPL: 9, RULE: 15, SIG: 120, ACT: 60 },
+      counters: { POL: 10, SOP: 21, WI: 4, FRM: 8, REG: 3, PLN: 2, SOA: 2, SPEC: 1, VEN: 1, VP: 1, VR: 0, UAR: 0, RA: 0, AS: 0, IA: 2, QM: 0, AR: 12, CR: 21, QE: 17, CAPA: 9, OBS: 23, PR: 42, TR: 5, TPL: 10, RULE: 17, SIG: 120, ACT: 60 },
       seen: {},
       ui: {}
     };
@@ -37,12 +37,16 @@
       { id: 'u-ruth', name: 'Ruth Adeyemi', initials: 'RA', email: 'ruth.adeyemi@veqms.example', roles: ['employee'], title: 'Office Manager', clearance: 'Internal', status: 'Active', site: 'London', manager: 'u-grace', groups: ['All staff'] },
       { id: 'u-mark', name: 'Mark Davies', initials: 'MD', email: 'mark.davies@veqms.example', roles: ['employee'], title: 'Developer (left)', clearance: 'Internal', status: 'Left', leftOn: D(-40), site: 'London', manager: 'u-tom', groups: [] }
     ];
+    // Groups decide who trains on what (document audiences) and who hears about amendment requests (a document's
+    // owning group). Groups from Entra ID are managed there and read-only here; VeQMS groups are managed here.
     S.groups = [
-      { name: 'All staff', desc: 'Everyone with an active account' },
-      { name: 'IT team', desc: 'IT operations, security and development' },
-      { name: 'Managers', desc: 'People managers and process owners' },
-      { name: 'Support team', desc: 'Customer support, Manila' }
+      { name: 'All staff', desc: 'Everyone with an active account', source: 'Entra ID' },
+      { name: 'IT team', desc: 'IT operations, security and development', source: 'Entra ID' },
+      { name: 'Managers', desc: 'People managers and process owners', source: 'Entra ID' },
+      { name: 'Support team', desc: 'Customer support, Manila', source: 'Entra ID' },
+      { name: 'Document controllers', desc: 'Keep the document register tidy and chase amendment requests', source: 'VeQMS' }
     ];
+    ['u-vic', 'u-sam', 'u-grace'].forEach(function (id) { S.users.find(function (u) { return u.id === id; }).groups.push('Document controllers'); });
 
     // ---------------- Templates ----------------
     S.templates = [
@@ -59,6 +63,7 @@
       { id: 'TPL-VR', name: 'Validation report', kind: 'Document', docType: 'Validation report', version: '1.0', state: 'Effective', updated: D(-130), sections: ['1. Summary', '2. Results against the plan', '3. Deviations', '4. Conclusion and release'] },
       { id: 'TPL-UAR', name: 'User access review', kind: 'Document', docType: 'User access review', version: '1.0', state: 'Effective', updated: D(-20), sections: ['1. System and scope', '2. Accounts reviewed', '3. Findings and changes made', '4. Decision and sign-off'] },
       { id: 'TPL-RA', name: 'Risk assessment', kind: 'Document', docType: 'Risk assessment', version: '1.0', state: 'Effective', updated: D(-20), sections: ['1. Scope and context', '2. Risks identified', '3. Likelihood, impact and treatment', '4. Residual risk and acceptance'] },
+      { id: 'TPL-QM', name: 'Quality manual', kind: 'Document', docType: 'Quality manual', version: '1.0', state: 'Effective', updated: D(-14), sections: ['1. About this manual', '2. Scope of the quality management system', '3. Quality policy and objectives', '4. Processes and how they connect', '5. Roles and responsibilities', '6. Document control and records'] },
       { id: 'TPL-POL2', name: 'Policy (short form)', kind: 'Document', docType: 'Policy', version: '0.2', state: 'Draft', updated: D(-3), sections: ['1. Purpose', '2. Policy statements', '3. Review'] }
     ];
 
@@ -297,6 +302,9 @@
       comments: []
     });
     S.docs = docs;
+    // Owning group: told when someone requests an amendment. The owner or a Quality Manager sets it.
+    var OWNING = { 'POL-001': 'Managers', 'POL-003': 'Managers', 'POL-004': 'IT team', 'POL-009': 'Managers', 'SOP-012': 'IT team', 'SOP-014': 'Support team', 'SOP-018': 'IT team', 'SOP-020': 'Managers', 'REG-002': 'IT team', 'PLN-001': 'IT team', 'FRM-007': 'IT team', 'WI-003': 'IT team', 'VP-001': 'Document controllers' };
+    Object.keys(docs).forEach(function (k) { docs[k].group = OWNING[k] || null; });
 
     // ---------------- Word files, locked PDFs and change requests ----------------
     // Each document has its Word file in the SharePoint Drafts library. Every version past Draft has the PDF that was
@@ -612,8 +620,50 @@
       'PR-036': { id: 'PR-036', doc: 'PLN-001', reviewer: 'u-tom', due: D(9), notice: 60, approval: true, created: D(-51), state: 'Open' },
       'PR-037': { id: 'PR-037', doc: 'REG-001', reviewer: 'u-vic', due: D(26), notice: 30, approval: true, created: D(-4), state: 'Open' },
       'PR-029': { id: 'PR-029', doc: 'FRM-007', reviewer: 'u-sam', due: D(-28), notice: 60, approval: false, created: D(-88), state: 'Completed', outcome: 'No update needed', completedAt: D(-30), agreement: null, nextDue: D(700) },
-      'PR-030': { id: 'PR-030', doc: 'SOP-014', reviewer: 'u-mia', due: D(-38), notice: 60, approval: true, created: D(-98), state: 'Completed', outcome: 'Needs update', completedAt: D(-41), followUp: 'CR-012' }
+      'PR-030': { id: 'PR-030', doc: 'SOP-014', reviewer: 'u-mia', due: D(-38), notice: 60, approval: true, created: D(-98), state: 'Completed', outcome: 'Needs update', completedAt: D(-41), followUp: 'CR-012' },
+      // One periodic review is open per document. When a version becomes Effective its next review is scheduled
+      // (12 months, 24 for work instructions) and the earlier one closes as Superseded (RULE-17).
+      'PR-038': { id: 'PR-038', doc: 'SOP-012', reviewer: 'u-sam', due: D(349), notice: 60, approval: true, created: D(-16, 11, 3), state: 'Open' },
+      'PR-039': { id: 'PR-039', doc: 'SOA-001', reviewer: 'u-vic', due: D(350), notice: 60, approval: true, created: D(-15, 10, 0), state: 'Open' },
+      'PR-028': { id: 'PR-028', doc: 'SOA-001', reviewer: 'u-vic', due: D(10), notice: 60, approval: true, created: D(-350), state: 'Superseded', closedAt: D(-15, 10, 0), supersededBy: 'PR-039' },
+      'PR-040': { id: 'PR-040', doc: 'FRM-007', reviewer: 'u-sam', due: D(335), notice: 60, approval: false, created: D(-30), state: 'Open' },
+      'PR-041': { id: 'PR-041', doc: 'VEN-001', reviewer: 'u-tom', due: D(325), notice: 60, approval: true, created: D(-40), state: 'Open' },
+      'PR-042': { id: 'PR-042', doc: 'POL-004', reviewer: 'u-sam', due: D(-25), notice: 60, approval: true, created: D(-390), state: 'Open' }
     };
+    S.reviews['PR-029'].nextDue = D(335);
+
+    // ---------------- Amendment requests ----------------
+    // Anyone except the auditor can ask for a controlled document to change. The owner or a Quality Manager approves
+    // (which starts the new version and names who makes the change and who reviews it) or rejects with a note. It is a
+    // decision in VeQMS, not a signature. 30 days before a periodic review is due, the daily job raises one by itself
+    // (raisedBy null); if a new version becomes Effective before anyone decides on it, it is withdrawn (RULE-17).
+    var AUTO = function (docId, due) { return 'Periodic review due ' + due.slice(0, 10) + ': check ' + docId + ' is still fit for purpose. Approve to start a new version, or reject with a note if no change is needed (the review outcome itself is signed separately).'; };
+    function AR(o) {
+      var d = docs[o.doc];
+      var a = { id: o.id, doc: o.doc, verAtRequest: o.ver || (Q.effVer(d) || d.versions[0]).v, raisedBy: o.by || null, raisedAt: o.at, reason: o.reason, description: o.desc, priority: o.p || 2, size: o.size || 'Minor',
+        targetAt: Q.iso(Q.addDays(new Date(o.at), (o.p === 1 ? 5 : 30))), state: o.state || 'Requested', decidedBy: o.decidedBy || null, decidedAt: o.decidedAt || null, decisionNote: o.note || null,
+        taskOwner: o.taskOwner || null, reviewer: o.reviewer || null, newVer: o.newVer || null, review: o.review || null, completedAt: o.completedAt || null, withdrawnAt: o.withdrawnAt || null, overdueNotifiedAt: o.overdueAt || null };
+      S.amendments[a.id] = a;
+      return a;
+    }
+    S.amendments = {};
+    AR({ id: 'AR-001', doc: 'SOP-012', ver: '2.1', by: 'u-tom', at: D(-33, 9, 15), reason: 'Process change', p: 2, size: 'Major', desc: 'Move databases to point-in-time restore, copy backups to a second region and test a restore every quarter.',
+      state: 'Completed', decidedBy: 'u-vic', decidedAt: D(-31, 9, 50), note: 'Agreed at the IT operations meeting.', taskOwner: 'u-sam', reviewer: 'u-priya', newVer: '3.0', completedAt: D(-16, 11, 3) });
+    AR({ id: 'AR-002', doc: 'FRM-007', by: 'u-jake', at: D(-50, 14, 0), reason: 'Other', p: 2, size: 'Minor', desc: 'Add a field for the service desk ticket number.',
+      state: 'Rejected', decidedBy: 'u-sam', decidedAt: D(-47, 10, 20), note: 'The service desk ticket already records the request. Adding it here would mean typing the number twice.' });
+    AR({ id: 'AR-003', doc: 'POL-003', ver: '1.0', by: 'u-priya', at: D(-6, 16, 30), reason: 'Error or correction', p: 2, size: 'Minor', desc: 'Section 3 has typing errors and lists the four classes out of order.',
+      state: 'In progress', decidedBy: 'u-vic', decidedAt: D(-4, 8, 50), note: 'Corrections only; no retraining expected.', taskOwner: 'u-vic', reviewer: 'u-priya', newVer: '1.1' });
+    AR({ id: 'AR-004', doc: 'PLN-001', at: D(-21, 6, 0), reason: 'Periodic review', desc: AUTO('PLN-001', D(9)), review: 'PR-036' });
+    AR({ id: 'AR-005', doc: 'REG-002', at: D(-35, 6, 0), reason: 'Periodic review', desc: AUTO('REG-002', D(-5)), review: 'PR-032', overdueAt: D(-4, 6, 0) });
+    AR({ id: 'AR-006', doc: 'POL-001', at: D(-28, 6, 0), reason: 'Periodic review', desc: AUTO('POL-001', D(2)), review: 'PR-031',
+      state: 'Rejected', decidedBy: 'u-vic', decidedAt: D(-20, 11, 0), note: 'Read through with the managers: nothing needs to change this year. I’ll sign the review itself as no update needed.' });
+    AR({ id: 'AR-007', doc: 'POL-004', ver: '1.0', at: D(-55, 6, 0), reason: 'Periodic review', desc: AUTO('POL-004', D(-25)), review: 'PR-042', overdueAt: D(-24, 6, 0) });
+    AR({ id: 'AR-008', doc: 'SOA-001', ver: '2.0', at: D(-20, 6, 0), reason: 'Periodic review', desc: AUTO('SOA-001', D(10)), review: 'PR-028',
+      state: 'Withdrawn', withdrawnAt: D(-15, 10, 0), note: 'Withdrawn automatically: SOA-001 v2.1 became Effective, so periodic review PR-028 closed as superseded and PR-039 is scheduled for the new version.' });
+    AR({ id: 'AR-009', doc: 'SOP-018', at: D(-10, 6, 0), reason: 'Periodic review', desc: AUTO('SOP-018', D(20)), review: 'PR-033' });
+    AR({ id: 'AR-010', doc: 'REG-001', at: D(-4, 6, 0), reason: 'Periodic review', desc: AUTO('REG-001', D(26)), review: 'PR-037' });
+    AR({ id: 'AR-011', doc: 'SOP-014', by: 'u-daniel', at: D(-6, 11, 20), reason: 'Process change', p: 2, size: 'Minor', desc: 'Leavers in Manila now return laptops by courier. Add the courier step to the equipment return checklist.' });
+    AR({ id: 'AR-012', doc: 'POL-009', by: 'u-grace', at: D(-3, 14, 5), reason: 'Regulatory or audit', p: 1, size: 'Major', desc: 'The internal audit found the policy doesn’t cover personal phones used for Teams and email. Add rules for personal mobile devices.' });
 
     // ---------------- Earlier sign-offs through Adobe Sign ----------------
     // Every sign-off since go-live is a completed agreement: change request plans, action sign-offs and
@@ -722,6 +772,14 @@
       { id: 'T-35', kind: 'approve-doc', record: 'VP-001', assignee: 'u-vic', due: D(3), created: D(-2, 16, 5), status: 'open', note: 'Approve in VeQMS and decide whether retraining is needed' },
       { id: 'T-36', kind: 'fyi', record: 'VP-001', assignee: 'u-priya', due: D(3), created: D(-2, 16, 5), status: 'open', fyi: true, note: 'You sign first, as author, when the QA approver approves' }
     ];
+    // Amendment requests waiting for a decision: the document's owner and the Quality Managers each have a task.
+    var qmIds = S.users.filter(function (u) { return u.roles.indexOf('qm') >= 0 && u.status === 'Active'; }).map(function (u) { return u.id; });
+    Object.keys(S.amendments).forEach(function (k) {
+      var a = S.amendments[k]; if (a.state !== 'Requested') return;
+      [docs[a.doc].owner].concat(qmIds).filter(function (x, i, l) { return l.indexOf(x) === i; }).forEach(function (u) {
+        S.tasks.push({ id: 'T-' + (37 + S.tasks.length - 34), kind: 'amendment-decide', record: a.doc, ref: a.id, assignee: u, due: a.targetAt, created: a.raisedAt, status: 'open', href: '#/amendments/' + a.id, title: a.id + ' · ' + a.doc + ' ' + docs[a.doc].title });
+      });
+    });
 
     // ---------------- Notifications ----------------
     S.notifications = [
@@ -739,6 +797,10 @@
       { id: 'N-11', to: 'u-grace', at: D(-1, 14, 41), kind: 'action', title: 'New observation OBS-021 to review', body: 'Server room door propped open · raised by Ruth Adeyemi', record: 'OBS-021', read: false, mandatory: true, channels: ['in-app', 'email', 'teams', 'push'] },
       { id: 'N-12', to: 'u-daniel', at: D(-1, 7, 0), kind: 'overdue', title: 'Overdue: SOP-012 training', body: 'Your manager Louise Harvey has been told. Repeats every 2 days.', record: 'SOP-012', read: false, mandatory: true, channels: ['in-app', 'email', 'teams'] },
       { id: 'N-13', to: 'u-sam', at: D(-3, 7, 0), kind: 'overdue', title: 'Overdue: periodic review of REG-002', body: 'Due ' + Q.fmtShort(D(-5)) + '. Your manager has been told.', record: 'PR-032', read: false, mandatory: true, channels: ['in-app', 'email', 'teams'] },
+      { id: 'N-16', to: 'u-vic', at: D(-3, 14, 5), kind: 'action', title: 'Amendment requested: POL-009 (priority 1)', body: S.amendments['AR-012'].description, record: 'POL-009', href: '#/amendments/AR-012', read: false, mandatory: true, channels: ['in-app', 'email'] },
+      { id: 'N-17', to: 'u-mia', at: D(-6, 11, 20), kind: 'info', title: 'Amendment requested: SOP-014 (priority 2)', body: S.amendments['AR-011'].description, record: 'SOP-014', href: '#/amendments/AR-011', read: false, channels: ['in-app', 'email'] },
+      { id: 'N-18', to: 'u-sam', at: D(-4, 6, 0), kind: 'overdue', title: 'AR-005 is past its target (REG-002, priority 2)', body: S.amendments['AR-005'].description, record: 'REG-002', href: '#/amendments/AR-005', read: false, mandatory: true, channels: ['in-app', 'email'] },
+      { id: 'N-19', to: 'u-jake', at: D(-47, 10, 20), kind: 'info', title: 'AR-002 rejected: FRM-007', body: S.amendments['AR-002'].decisionNote, record: 'FRM-007', href: '#/amendments/AR-002', read: true, channels: ['in-app', 'email'] },
       { id: 'N-14', to: 'u-hannah', at: D(-1, 3, 12), kind: 'info', title: '2 automations failed after 6 tries', body: 'They are in the dead-letter queue. Nothing was lost; retry when the connector is fixed.', record: null, href: '#/admin/automations?tab=failed', read: false, channels: ['in-app', 'email'] }
     ];
 
@@ -760,6 +822,7 @@
       R('RULE-09', 'New document effective', 'Document became effective', 'Document lists a training audience', ['Assign the new version to everyone in the audience without training on a version that counts (with no retraining, earlier training still counts)', 'Show earlier records as superseded', 'Notify trainees'], ['Email', 'In-app', 'Push'], 'Active', { runs: 18 }),
       R('RULE-15', 'Adobe Sign agreement completed', 'Adobe Sign agreement completed', 'Any sign-off', ['Store signed PDF and audit report', 'Move the record on (effective, approved or closed)', 'Create completed training records for author and reviewers of a document'], ['In-app', 'Email'], 'Active', { runs: 9 }),
       R('RULE-10', 'Periodic review due', 'Periodic review due', 'At the advance-notice date', ['Create review task', 'Notify document owner'], ['Email', 'Teams'], 'Active', { runs: 22 }),
+      R('RULE-17', 'Close the earlier periodic review', 'Document became effective', 'The document has an earlier periodic review still open', ['Schedule the next periodic review for the new version (12 months; 24 for work instructions)', 'Close the earlier review as Superseded', 'Withdraw an amendment request raised for that review and not yet decided', 'Notify the owner and Quality Managers'], ['In-app'], 'Active', { runs: 1, lastRun: D(-15, 10, 0), approvedAt: D(-1, 9, 0), note: 'Decided 16 December 2026: when a new version is Effective, the earlier version’s review closes and the next one is scheduled.' }),
       R('RULE-11', 'High-severity event or CAPA', 'Record created', 'Quality event or CAPA · severity High', ['Notify Quality Manager and process owner', 'Post to Teams channel #quality-events'], ['Email', 'Teams channel'], 'Active', { runs: 4 }),
       R('RULE-12', 'Signature completed', 'Signature completed', 'Adobe Sign', ['Notify record owner'], ['In-app', 'Email'], 'Active', { runs: 88 }),
       R('RULE-16', 'Training reminders', 'Due date approaching or passed', '3 days and 1 day before; overdue every 2 days', ['Remind the trainee', 'Tell their manager when overdue'], ['Email', 'In-app'], 'Active', { runs: 57 }),
@@ -837,6 +900,13 @@
       },
       escalation: { firstDays: 2, repeatDays: 2, qmStep: false },
       reminders: [3, 1],
+      // Amendment request targets by priority, review periods by document type, and when the daily job raises a request
+      // for a periodic review. Placeholders to confirm with the Quality Manager.
+      amendTargets: { 1: 5, 2: 30 },
+      reviewMonths: { 'Work instruction': 24 },
+      defaultReviewMonths: 12,
+      reviewRequestDays: 30,
+      lastDailyJob: D(0, 6, 0),
       sod: { authorCannotApprove: true, adminCannotApprove: true },
       regulated: { Documents: true, 'Change requests': false, CAPA: true, 'Quality events': true, Training: false },
       ai: { enabled: false, provider: null },
@@ -959,7 +1029,32 @@
       [0, 7, 0, 'system', 'automation', 'Document', 'POL-004', 'RULE-07 overdue escalation (day 2): Adobe Sign signer Victoria E.'],
       [0, 8, 2, 'u-vic', 'login', 'Session', 'u-vic', 'Signed in (SSO + MFA)'],
       [0, 8, 30, 'u-omar', 'upload', 'CAPA', 'CAPA-007', 'Uploaded screenshot-console.png (malware scan started)'],
-      [0, 9, 12, 'u-ruth', 'create', 'Observation', 'OBS-022', 'Raised OBS-022']
+      [0, 9, 12, 'u-ruth', 'create', 'Observation', 'OBS-022', 'Raised OBS-022'],
+      // Amendment requests and periodic reviews
+      [-50, 14, 0, 'u-jake', 'amendment.raise', 'Document', 'FRM-007', 'AR-002: amendment requested (Other, priority 2, minor): Add a field for the service desk ticket number.'],
+      [-47, 10, 20, 'u-sam', 'amendment.reject', 'Document', 'FRM-007', 'AR-002 rejected by Jim Speir: the service desk ticket already records the request'],
+      [-55, 6, 0, 'system', 'amendment.raise', 'Document', 'POL-004', 'AR-007: raised by the daily job for periodic review PR-042 (Periodic review, priority 2, minor)'],
+      [-35, 6, 0, 'system', 'amendment.raise', 'Document', 'REG-002', 'AR-005: raised by the daily job for periodic review PR-032 (Periodic review, priority 2, minor)'],
+      [-33, 9, 15, 'u-tom', 'amendment.raise', 'Document', 'SOP-012', 'AR-001: amendment requested (Process change, priority 2, major): point-in-time restore, a second-region copy and quarterly restore tests'],
+      [-31, 9, 50, 'u-vic', 'amendment.approve', 'Document', 'SOP-012', 'AR-001 approved by Victoria E.: Jim Speir makes the change as v3.0, Carrie Foreman reviews'],
+      [-28, 6, 0, 'system', 'amendment.raise', 'Document', 'POL-001', 'AR-006: raised by the daily job for periodic review PR-031 (Periodic review, priority 2, minor)'],
+      [-24, 6, 0, 'system', 'amendment.overdue', 'Document', 'POL-004', 'AR-007 is past its target: the owner and Quality Managers were told'],
+      [-21, 6, 0, 'system', 'amendment.raise', 'Document', 'PLN-001', 'AR-004: raised by the daily job for periodic review PR-036 (Periodic review, priority 2, minor)'],
+      [-20, 6, 0, 'system', 'amendment.raise', 'Document', 'SOA-001', 'AR-008: raised by the daily job for periodic review PR-028 (Periodic review, priority 2, minor)'],
+      [-20, 11, 0, 'u-vic', 'amendment.reject', 'Document', 'POL-001', 'AR-006 rejected by Victoria E.: nothing needs to change this year; the review itself is signed as no update needed'],
+      [-16, 11, 3, 'system', 'amendment.complete', 'Document', 'SOP-012', 'AR-001 completed: the new version is Effective'],
+      [-16, 11, 3, 'system', 'review.schedule', 'Periodic review', 'PR-038', 'Scheduled periodic review PR-038 of SOP-012 v3.0 (every 12 months)'],
+      [-15, 10, 0, 'system', 'review.schedule', 'Periodic review', 'PR-039', 'Scheduled periodic review PR-039 of SOA-001 v2.1 (every 12 months)'],
+      [-15, 10, 0, 'system', 'review.supersede', 'Periodic review', 'PR-028', 'PR-028 closed as superseded: SOA-001 v2.1 is Effective and PR-039 is its next review (RULE-17)'],
+      [-15, 10, 0, 'system', 'amendment.withdraw', 'Document', 'SOA-001', 'AR-008 withdrawn automatically: SOA-001 v2.1 became Effective, so periodic review PR-028 closed as superseded'],
+      [-10, 6, 0, 'system', 'amendment.raise', 'Document', 'SOP-018', 'AR-009: raised by the daily job for periodic review PR-033 (Periodic review, priority 2, minor)'],
+      [-6, 11, 20, 'u-daniel', 'amendment.raise', 'Document', 'SOP-014', 'AR-011: amendment requested (Process change, priority 2, minor): add the courier step for Manila leavers'],
+      [-6, 16, 30, 'u-priya', 'amendment.raise', 'Document', 'POL-003', 'AR-003: amendment requested (Error or correction, priority 2, minor): typing errors and the order of the classes'],
+      [-4, 6, 0, 'system', 'amendment.overdue', 'Document', 'REG-002', 'AR-005 is past its target: the owner and Quality Managers were told'],
+      [-4, 6, 0, 'system', 'amendment.raise', 'Document', 'REG-001', 'AR-010: raised by the daily job for periodic review PR-037 (Periodic review, priority 2, minor)'],
+      [-4, 8, 50, 'u-vic', 'amendment.approve', 'Document', 'POL-003', 'AR-003 approved by Victoria E.: Victoria E. makes the change as v1.1, Carrie Foreman reviews'],
+      [-3, 14, 5, 'u-grace', 'amendment.raise', 'Document', 'POL-009', 'AR-012: amendment requested (Regulatory or audit, priority 1, major): rules for personal mobile devices'],
+      [0, 6, 0, 'system', 'job.daily', 'Automation', 'DAILY', 'Daily job: no earlier reviews left open, no new overdue requests, no reviews newly due within 30 days']
     ];
   };
 })(window.Q);

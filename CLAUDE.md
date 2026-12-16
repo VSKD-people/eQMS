@@ -55,7 +55,7 @@ Scripts load in this order (see `veqms/index.html`); everything hangs off one gl
 | `js/esign.js` | Signatures through Adobe Sign `Q.esign.*`: `STAGES` (one per kind of sign-off: who signs, PDF lines, what completing or returning does), `plan` (signers, order, problems), `cantSend`, `send` (verification check, one agreement = one transaction), `sign`, `decline`, `cancel`, completion (signed PDF, audit report, agreement ID), allowance `used`/`remaining` |
 | `js/sharepoint.js` | SharePoint, simulated `Q.sp.*`: publishing Effective versions to the controlled library (`publish`, `publishPending`, `restore`), `sync` (delta sync of the Drafts and Controlled libraries), `hashCheck`, integrity alerts (`raise`, `resolve`), `simulateOutsideEdit` for demonstrations |
 | `js/ui.js` | Router, shell, drawers, menus, Ctrl/Cmd+K palette, shared components, tour |
-| `js/views/*.js` | One file per module: today, documents (submit in two steps, approve with the retraining choice, return to the author, the Word stand-in editor), training, changes, reviews, quality, analytics, admin (incl. the SharePoint tab), misc, approvals (send drawer, simulated Adobe Sign signing page, agreement details, register, agreement card on records) |
+| `js/views/*.js` | One file per module: today, documents (submit in two steps, approve with the retraining choice, return to the author, the Word stand-in editor, owning group), training (matrix with dates, markers and *Outstanding only*), changes, reviews, amendments (amendment requests and Documents → Reviews due), quality, analytics, admin (incl. the SharePoint and Groups tabs), misc, approvals (send drawer, simulated Adobe Sign signing page, agreement details, register, agreement card on records) |
 | `js/app.js` | Route table and boot. Loads last |
 
 ## Rules to keep
@@ -83,7 +83,7 @@ Scripts load in this order (see `veqms/index.html`); everything hangs off one gl
 - **Permissions.** Gate actions with `Q.can(perm)` (roles map in `store.js`), and records with `Q.canSee` and
   `Q.canDownload`. The System Administrator can't approve; the auditor is read-only.
 - **Sample data version.** After changing the shape of the data in `seed.js`, bump `version` in `seed.js` and
-  the matching check in `Q.load` in `store.js` (both are `12`). Old browsers then reseed instead of breaking.
+  the matching check in `Q.load` in `store.js` (both are `13`). Old browsers then reseed instead of breaking.
 - **New script files** need a `<script>` tag in `index.html`, before `js/app.js`.
 - **Design tokens** live at the top of `css/app.css` (light, dark, and `[data-theme]`). The Katalyze Data brand
   is applied: pink `#E2186F` fills (`--accent-fill`), purple `#940080` text accents (`--accent`), navy `#002B49` ink,
@@ -94,15 +94,18 @@ Scripts load in this order (see `veqms/index.html`); everything hangs off one gl
 
 1. Syntax: open the page and check the browser console for errors.
 2. Smoke test: paste `tools/smoke-test.js` into the browser console (or run it with a browser tool).
-   It renders every page, tab and record as every active persona, opens the document-flow, training and
-   integrity-alert drawers wherever that persona may use them, then checks the audit chain.
-   The last run on this build (fresh data): 13 personas, 4,433 renders, 23 drawers, 0 errors, chain valid (319 entries).
+   It renders every page, tab and record as every active persona (amendment requests and Reviews due included), opens
+   the document-flow, amendment request, owning group, training and integrity-alert drawers wherever that persona may
+   use them, then checks the audit chain.
+   The last run on this build (fresh data): 13 personas, 5,005 renders, 233 drawers, 0 errors, chain valid (343 entries).
 3. End-to-end test (needs Node and Playwright): `node tools/e2e-test.js` with the app served on port 4173.
    It drives the document amendment flow (return from approval, editing clears the PDF, segregation of duties refused
    at "Make the PDF", the four checks, submit, review, approval with and without retraining, automatic send, decline,
    cancel, signing in order, Effective, change request closed, publishing), the other Adobe Sign sign-offs, actions
-   done without a signature, open-before-confirm training, and SharePoint alerts and their resolution, through the UI
-   as each persona: 110 of 110 checks pass, then the smoke test on the changed state (14 personas, 0 errors).
+   done without a signature, open-before-confirm training, SharePoint alerts and their resolution, and the changes
+   from 1 December (amendment requests raised, rejected and approved, RULE-17 on Effective, the daily job, owning
+   group, groups and the CSV import, the settings, the matrix with dates, markers and *Outstanding only*), through the
+   UI as each persona: 132 of 132 checks pass, then the smoke test on the changed state (14 personas, 0 errors).
 4. Walk the scenarios in `veqms/README.md` ("Try these in order"). Each one was tested end to end.
 5. Reset the demo data afterwards (account menu → Reset demo data).
 
@@ -135,7 +138,7 @@ open questions 5 and 29 in the spec; the user switched from DocuSign to Adobe Si
 - Each document has an `audience` (groups, roles, users, days, quiz). Training rules no longer exist.
 - Approvals before `settings.esign.goLive` are marked as migrated from KSTARRS.
 
-## Amendment flow and SharePoint (aligned with the platform, data version 12)
+## Amendment flow and SharePoint (aligned with the platform, data version 12 and later)
 
 PJ Walters' decisions of 24 November 2026, as the platform builds them (`platform/apps/api/src/services/documents.ts`,
 `agreements.ts`, `sharepoint.ts`; `platform/docs/06` and `10`):
@@ -204,7 +207,10 @@ the documentation set is `platform/docs/01` to `12`. The prototype stays the ref
   job raised for it is withdrawn (RULE-17, 16 December 2026, migration 011). Documents have an owning group; Administration has a
   Groups tab (members, CSV import, Entra groups read-only). Settings hold the targets (priority 1: 5 days, priority 2:
   30 days) and review periods (work instructions 24 months, everything else 12), all placeholders to confirm. The
-  prototype (`veqms/`) doesn't have these yet.
+  prototype (`veqms/`) has all of these too (data version 13): `Q.wf.ar.*` (raise, decide, housekeeping), `Q.dailyJob`
+  (run from Administration → Automations, and once a day on opening), `Q.wf.group.*`, `Q.reviewMonths`, and RULE-17 in
+  `Q.wf.doc.makeEffective`. Amendment requests are not a record kind: their audit entries, tasks and notifications sit on
+  the document and link to `#/amendments/AR-nnn`, as in the platform.
 - Status: built with the real packages (Next.js 16, zod 4, lockfile committed); every check, the eleven UAT browser
   scenarios and the pilot browser test pass; the Bicep compiles. Not yet run: anything in Azure, Entra sign-in, live Adobe Sign, live SharePoint,
   Graph email.

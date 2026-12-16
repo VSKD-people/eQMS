@@ -4,6 +4,7 @@
   var h = Q.h;
   var SECTIONS = [
     { id: 'users', label: 'Users and roles', icon: 'users', perm: 'admin.users' },
+    { id: 'groups', label: 'Groups', icon: 'users', perm: 'admin.audit' },
     { id: 'audit', label: 'Audit trail', icon: 'log', perm: 'admin.audit' },
     { id: 'sharepoint', label: 'SharePoint', icon: 'doc', perm: 'admin.sharepoint' },
     { id: 'automations', label: 'Automations', icon: 'zap', perm: 'admin.automations' },
@@ -18,7 +19,7 @@
     if (!allowed.length) return Q.views.denied('Administration');
     var sec = allowed.find(function (s) { return s.id === p.section; }) || allowed[0];
     if (p.section && sec.id !== p.section) return Q.views.denied(p.section);
-    var body = { users: users, audit: audit, sharepoint: sharepoint, automations: automations, integrations: integrations, templates: templates, workflows: workflows, settings: settings }[sec.id](q);
+    var body = { users: users, groups: groups, audit: audit, sharepoint: sharepoint, automations: automations, integrations: integrations, templates: templates, workflows: workflows, settings: settings }[sec.id](q);
     return h`<div class="page-head"><div><h1>Administration</h1><div class="sub">Web only. ${Q.hasRole('admin') ? 'System Administrators can’t approve quality records (segregation of duties).' : 'Changes to controlled processes need approval before they go live.'}</div></div></div>
       <div class="tabs" role="tablist" aria-label="Administration sections">${allowed.map(function (s) { return h`<a class="tab ${s.id === sec.id ? 'active' : ''}" href="#/admin/${s.id}" role="tab" aria-selected="${s.id === sec.id}">${Q.icon(s.icon, 'ico-sm')}<span style="margin-left:6px">${s.label}</span></a>`; })}</div>
       ${body}`;
@@ -117,6 +118,64 @@
   Q.act['ar-signoff'] = function () { Q.esign.openSend('ACCESS-REVIEW-Q4', 'access-review'); };
 
   // ---------- Audit trail ----------
+  // ---------- Groups ----------
+  // Groups decide who trains on what (document audiences) and who hears about amendment requests (a document's owning
+  // group). Groups from Entra ID are managed there; VeQMS groups are managed here by a System Administrator.
+  function groups(q) {
+    var canManage = Q.can('admin.users') && !Q.readOnly();
+    var count = function (g) { return Q.S.users.filter(function (u) { return u.status === 'Active' && u.groups.indexOf(g.name) >= 0; }).length; };
+    var owns = function (g) { return Object.keys(Q.S.docs).filter(function (k) { return Q.S.docs[k].group === g.name; }).sort(); };
+    var sel = q.group ? Q.S.groups.find(function (g) { return g.name === q.group; }) : null;
+    var detail = '';
+    if (sel) {
+      var members = Q.S.users.filter(function (u) { return u.groups.indexOf(sel.name) >= 0; });
+      var editable = Q.wf.group.canManage(sel) && !Q.readOnly();
+      var o = owns(sel);
+      detail = h`<div class="card card-pad"><div class="spread"><h2 style="margin:0">${sel.name}</h2>${Q.chip(sel.source === 'VeQMS' ? 'VeQMS group' : 'From Entra ID', 'chip-outline')}</div>
+        <p class="small muted">${sel.desc || 'No description.'}</p>
+        ${o.length ? h`<p class="small"><b>Owning group of:</b> ${o.map(function (k, i) { return h`${i ? ', ' : ''}<a href="#/documents/${k}">${k}</a>`; })}</p>` : ''}
+        ${editable ? h`<form class="stack mt-16" data-submit="grp-members" data-group="${sel.name}">
+            <fieldset><legend class="small">Members</legend><div class="grid-2" style="gap:0 16px">${Q.S.users.filter(function (u) { return u.status === 'Active' && u.roles.indexOf('auditor') < 0; }).sort(Q.by('name')).map(function (u) { var self = u.id === Q.S.session.userId; return h`<label class="check small"><input type="checkbox" data-multi name="members" value="${u.id}" ${u.groups.indexOf(sel.name) >= 0 ? 'checked' : ''} ${self ? 'disabled' : ''}> ${u.name}${self ? ' (you can’t change your own groups)' : ''}</label>`; })}</div></fieldset>
+            <p class="small muted" style="margin:0">People added are allocated the documents this group must read; open training closes for people removed. Completed records are kept.</p>
+            <div><button class="btn btn-primary" type="submit">Save members</button></div></form>
+          <form class="stack mt-16" data-submit="grp-desc" data-group="${sel.name}"><div class="field"><label for="gdesc">Description</label><input class="input" id="gdesc" name="desc" value="${sel.desc || ''}"></div><div><button class="btn" type="submit">Save description</button></div></form>`
+        : h`<div class="label mt-16 mb-8">Members · ${members.length}</div>${members.length ? members.sort(Q.by('name')).map(function (u) { return h`<div class="people-row"><span>${u.name}</span><span class="small muted">${u.title}${u.status !== 'Active' ? ' · ' + u.status : ''}</span></div>`; }) : h`<p class="small muted">Nobody yet.</p>`}
+          ${sel.source !== 'VeQMS' ? h`<p class="small muted mt-8">Managed in Microsoft Entra ID and synchronised here; change members there.</p>` : ''}`}
+        <div class="mt-16"><a class="btn" href="#/admin/groups">Close</a></div></div>`;
+    }
+    var skipped = Q.ui.groupSkipped; Q.ui.groupSkipped = null;
+    return h`${skipped && skipped.length ? h`<div class="callout warn mb-16" role="status"><strong>Rows not imported</strong>${skipped.map(function (x) { return h`<div class="small">${x}</div>`; })}</div>` : ''}<div class="callout plain mb-16">Groups decide who must read each document, and a document’s owning group is told when someone requests an amendment. Groups synchronised from Microsoft Entra ID are managed there. Group names are used in training audiences, so a group can’t be renamed.</div>
+      <div class="grid-2" style="align-items:start">
+        <div>${Q.table({ id: 'groups', rows: Q.S.groups.map(function (g) { return Object.assign({ n: count(g), src: g.source || 'Entra ID', own: owns(g).length }, g); }), defaultSort: 'name', href: function (g) { return '#/admin/groups?group=' + encodeURIComponent(g.name); },
+          cols: [{ key: 'name', label: 'Group', render: function (g) { return h`<b>${g.name}</b>`; } }, { key: 'desc', label: 'Description', sort: false, render: function (g) { return h`<span class="small">${g.desc || '—'}</span>`; } }, { key: 'src', label: 'Source' }, { key: 'n', label: 'Active members' }, { key: 'own', label: 'Owns' }] })}
+          ${canManage ? h`<form class="card card-pad mt-16" data-submit="grp-new"><h2 class="mb-8">New VeQMS group</h2><div class="form-grid"><div class="field"><label for="gn">Name</label><input class="input" id="gn" name="name"></div><div class="field"><label for="gd">Description</label><input class="input" id="gd" name="desc"></div></div><button class="btn mt-8" type="submit">Create group</button></form>
+            <form class="card card-pad mt-16" data-submit="grp-import"><h2 class="mb-8">Import members from CSV</h2><div class="field"><label for="gcsv">Two columns, Group and Email, one row per person per group</label><textarea class="textarea mono" id="gcsv" name="csv" rows="5" placeholder="Group,Email&#10;Document controllers,someone@example.com"></textarea><div class="help">Groups not yet in VeQMS are created. Nobody is removed. Rows naming an Entra ID group or an unknown email are listed and skipped.</div></div><button class="btn mt-8" type="submit">Import</button></form>` : ''}</div>
+        <div>${detail || Q.empty('Select a group', 'See its members and the documents it owns.')}</div></div>`;
+  }
+  function grpOf(form) { var n = form.getAttribute('data-group'); return Q.S.groups.find(function (g) { return g.name === n; }); }
+  Q.on['grp-members'] = function (form) {
+    var g = grpOf(form), f = Q.formData(form);
+    var keep = Q.S.users.filter(function (u) { return u.id === Q.S.session.userId && u.groups.indexOf(g.name) >= 0; }).map(function (u) { return u.id; });
+    try { var r = Q.wf.group.setMembers(g, (f.members || []).concat(keep)); Q.toast(g.name + ': ' + Q.plural(r.added, 'person', 'people') + ' added, ' + r.removed + ' removed · ' + Q.plural(r.trained, 'training allocation') + ', ' + r.closed + ' closed · logged'); Q.refresh(); }
+    catch (e) { Q.toast(e.message, 'warn'); }
+  };
+  Q.on['grp-desc'] = function (form) { try { Q.wf.group.setDesc(grpOf(form), Q.formData(form).desc); Q.toast('Description saved · logged'); Q.refresh(); } catch (e) { Q.toast(e.message, 'warn'); } };
+  Q.on['grp-new'] = function (form) {
+    var f = Q.formData(form);
+    try { var g = Q.wf.group.create(f.name, f.desc); Q.toast('Group ' + g.name + ' created · logged'); Q.go('#/admin/groups?group=' + encodeURIComponent(g.name)); }
+    catch (e) { Q.fieldError(form, 'name', e.message); }
+  };
+  Q.on['grp-import'] = function (form) {
+    var f = Q.formData(form);
+    if (!f.csv || !f.csv.trim()) return Q.fieldError(form, 'csv', 'Paste the CSV rows.');
+    try {
+      var r = Q.wf.group.importCsv(f.csv);
+      Q.toast('Imported: ' + Q.plural(r.added, 'membership') + ' added' + (r.created.length ? ', created ' + r.created.join(', ') : '') + (r.skipped.length ? ' · ' + r.skipped.length + ' skipped' : ''), r.skipped.length ? 'warn' : '');
+      if (r.skipped.length) Q.ui.groupSkipped = r.skipped;
+      Q.refresh();
+    } catch (e) { Q.toast(e.message, 'warn'); }
+  };
+
   function audit(q) {
     var v = Q.ui.chain || Q.verifyChain();
     var s = (q.q || '').toLowerCase();
@@ -254,8 +313,15 @@
     if (q.rule) Q.after(function () { var r = Q.S.rules.find(function (x) { return x.id === q.rule; }); if (r) openRule(r); });
     return h`<div class="spread mb-8" style="flex-wrap:wrap">${subTabs([['rules', 'Rules'], ['runs', 'Run history'], ['failed', 'Failed · ' + failed.length], ['log', 'Notification log']], tab)}
       ${tab === 'rules' ? h`<button class="btn btn-primary" data-act="rule-new">${Q.icon('plus', 'ico-sm')} New rule</button>` : ''}</div>
-      ${tab === 'rules' ? h`<p class="muted">Event → condition → action. Rules are versioned, need Quality Manager approval before they go live, and every run is written to the audit trail.</p>` : ''}${body}`;
+      ${tab === 'rules' ? h`<p class="muted">Event → condition → action. Rules are versioned, need Quality Manager approval before they go live, and every run is written to the audit trail.</p>
+        <div class="card card-pad mb-16 spread" style="flex-wrap:wrap;gap:12px"><div><b>Daily job</b><div class="small muted">Closes any earlier periodic review still open after a newer version became Effective, flags amendment requests past their target, and raises a request for each periodic review due within ${Q.S.settings.reviewRequestDays || 30} days. Runs once a day; last run ${Q.S.settings.lastDailyJob ? Q.fmtDateTime(Q.S.settings.lastDailyJob) : 'never'}.</div></div>
+          ${Q.can('admin.automations') && !Q.readOnly() ? h`<button class="btn" data-act="daily-job">Run the daily job now</button>` : ''}</div>` : ''}${body}`;
   }
+  Q.act['daily-job'] = function () {
+    var r = Q.dailyJob(true);
+    Q.toast('Daily job: ' + Q.plural(r.superseded, 'earlier review') + ' closed, ' + Q.plural(r.overdue, 'overdue request') + ' flagged, ' + Q.plural(r.raised, 'amendment request') + ' raised · logged');
+    Q.refresh();
+  };
   var EVENTS = ['Record created', 'State changed', 'Task assigned', 'Task completed', 'Task rejected or sent back', 'Due date approaching', 'Due date passed', 'Signature completed', 'Training rule activated', 'Periodic review due', 'Document became effective', 'Integration event received'];
   var ACTIONS = ['Notify', 'Create task', 'Reassign', 'Escalate', 'Move to next workflow stage', 'Create calendar entry', 'Publish to SharePoint', 'Send for Adobe Sign signature', 'Call a webhook'];
   function openRule(r) {
@@ -385,6 +451,14 @@
           <div class="field"><label for="eswa">Warn the Quality Manager when this many are left</label><input class="input" type="number" min="0" id="eswa" name="warnAt" value="${st.esign.warnAt}" ${isQm ? '' : 'disabled'}></div></div>
         <p class="small muted mt-8">This year: ${Q.esign.used()} used, ${Q.esign.remaining()} remaining (${Q.esign.yearRange().label}). Each agreement sent is one transaction. 500 is a placeholder until the Adobe Sign contract confirms the number.</p>
         ${isQm ? h`<button class="btn mt-8" type="submit">Save allowance</button>` : ''}</form>
+      <form class="card card-pad" data-submit="set-amend"><h2 class="mb-8">Amendment requests and periodic reviews</h2>
+        <div class="form-grid"><div class="field"><label for="sp1">Priority 1 target (days)</label><input class="input" type="number" min="1" id="sp1" name="p1" value="${st.amendTargets[1]}" ${isQm ? '' : 'disabled'}></div>
+          <div class="field"><label for="sp2">Priority 2 target (days)</label><input class="input" type="number" min="1" id="sp2" name="p2" value="${st.amendTargets[2]}" ${isQm ? '' : 'disabled'}></div>
+          <div class="field"><label for="sdrm">Review period, every type not listed (months)</label><input class="input" type="number" min="1" id="sdrm" name="defMonths" value="${st.defaultReviewMonths}" ${isQm ? '' : 'disabled'}><div class="help">Counted from when a version becomes effective. A periodic review falling due within ${st.reviewRequestDays || 30} days raises an amendment request.</div></div></div>
+        <div class="label mt-16 mb-8">Review period by document type (months; blank uses the default)</div>
+        <div class="form-grid">${Q.DOC_TYPES.map(function (t) { return h`<div class="field"><label for="srv-${t.prefix}">${t.type}</label><input class="input" type="number" min="1" id="srv-${t.prefix}" name="rv-${t.prefix}" value="${st.reviewMonths[t.type] || ''}" placeholder="${st.defaultReviewMonths} (default)" ${isQm ? '' : 'disabled'}></div>`; })}</div>
+        <p class="small muted mt-8">Placeholders to confirm: priority 1 in 5 days, priority 2 in 30; work instructions every 24 months, everything else every 12.</p>
+        ${isQm ? h`<button class="btn mt-8" type="submit">Save</button>` : ''}</form>
       <div class="card card-pad"><h2 class="mb-8">Read and understood</h2>
         ${row('Statement people confirm', h`<span class="small">${st.ackStatement.replace('{doc}', 'WI-003').replace('{version}', '4.0')}</span>`, 'Not a Part 11 signature. Signed in through Microsoft 365; date and time set by the system; locked once made.')}
         ${row('Open the PDF before confirming', sw('x6', true, true), 'A trainee must have opened the PDF of that version since it was allocated (VeQMS logs every open with the version) before they can confirm.')}
@@ -427,6 +501,25 @@
     Q.S.settings.esign.allowance = n.allowance; Q.S.settings.esign.yearStartMonth = n.yearStartMonth; Q.S.settings.esign.warnAt = n.warnAt;
     Q.audit('config', 'Setting', 'esign.allowance', 'Changed Adobe Sign allowance settings', { allowance: b.allowance, yearStartMonth: b.yearStartMonth, warnAt: b.warnAt }, n);
     Q.toast('Allowance saved'); Q.refresh();
+  };
+  Q.on['set-amend'] = function (form) {
+    if (!Q.hasRole('qm')) return;
+    var f = Q.formData(form), st = Q.S.settings;
+    var b = { targets: Q.clone(st.amendTargets), reviewMonths: Q.clone(st.reviewMonths), defaultReviewMonths: st.defaultReviewMonths };
+    var p1 = Math.round(+f.p1), p2 = Math.round(+f.p2), def = Math.round(+f.defMonths);
+    if (!(p1 >= 1)) return Q.fieldError(form, 'p1', 'Enter a whole number of days, 1 or more.');
+    if (!(p2 >= 1)) return Q.fieldError(form, 'p2', 'Enter a whole number of days, 1 or more.');
+    if (!(def >= 1)) return Q.fieldError(form, 'defMonths', 'Enter a whole number of months, 1 or more.');
+    var rm = {};
+    for (var i = 0; i < Q.DOC_TYPES.length; i++) {
+      var t = Q.DOC_TYPES[i], v = f['rv-' + t.prefix];
+      if (v === '' || v == null) continue;
+      if (!(Math.round(+v) >= 1)) return Q.fieldError(form, 'rv-' + t.prefix, 'Enter a whole number of months, or leave it blank.');
+      rm[t.type] = Math.round(+v);
+    }
+    st.amendTargets = { 1: p1, 2: p2 }; st.reviewMonths = rm; st.defaultReviewMonths = def;
+    Q.audit('config', 'Setting', 'amendments.reviews', 'Changed amendment request targets and review periods', b, { targets: st.amendTargets, reviewMonths: rm, defaultReviewMonths: def });
+    Q.toast('Saved · logged. New targets apply to requests raised from now on; review periods to reviews scheduled from now on.'); Q.refresh();
   };
   Q.on['set-statement'] = function (form) { var f = Q.formData(form); if (!f.statement || f.statement.indexOf('{meaning}') < 0) return Q.fieldError(form, 'statement', 'Keep {meaning} in the statement.'); var b = Q.S.settings.statement; Q.S.settings.statement = f.statement; Q.audit('config', 'Setting', 'signature.statement', 'Changed the signature statement', { text: b }, { text: f.statement }); Q.toast('Statement saved'); Q.refresh(); };
   Q.on['set-anchor'] = function (el) { var b = Q.S.settings.anchorMinutes; Q.S.settings.anchorMinutes = +el.value; Q.audit('config', 'Setting', 'audit.anchor', 'Audit anchor interval set to ' + el.value + ' minutes', { minutes: b }, { minutes: +el.value }); Q.toast('Saved'); Q.refresh(); };

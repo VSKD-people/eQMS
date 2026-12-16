@@ -8,7 +8,7 @@
     { type: 'Policy', prefix: 'POL' }, { type: 'Procedure', prefix: 'SOP' }, { type: 'Work instruction', prefix: 'WI' }, { type: 'Form', prefix: 'FRM' },
     { type: 'Register', prefix: 'REG' }, { type: 'Plan', prefix: 'PLN' }, { type: 'Specification', prefix: 'SPEC' }, { type: 'Statement of Applicability', prefix: 'SOA' },
     { type: 'Vendor approval', prefix: 'VEN' }, { type: 'Validation plan', prefix: 'VP' }, { type: 'Validation report', prefix: 'VR' },
-    { type: 'User access review', prefix: 'UAR' }, { type: 'Risk assessment', prefix: 'RA' }
+    { type: 'User access review', prefix: 'UAR' }, { type: 'Risk assessment', prefix: 'RA' }, { type: 'Quality manual', prefix: 'QM' }
   ];
   Q.PROCESSES = ['ISMS · Governance', 'ISMS · Access control', 'ISMS · Continuity', 'ISMS · Risk', 'ISMS · People', 'ISMS · Supplier management', 'ISMS · Vulnerability mgmt', 'ISMS · Incident management', 'ISMS · Asset management', 'ISMS · Physical security', 'ISMS · Information handling', 'ISMS · Endpoint', 'ISMS · Awareness', 'ISMS · Cryptography'];
   var WATERMARK = { 'Draft': 'DRAFT', 'In review': 'FOR REVIEW', 'In approval': 'FOR APPROVAL', 'Signing': 'FOR SIGNATURE', 'Superseded': 'SUPERSEDED', 'Obsolete': 'OBSOLETE' };
@@ -29,7 +29,7 @@
     var states = DOC_STATES.concat(['Obsolete']);
     return h`
       <div class="page-head"><div><h1>Documents</h1><div class="sub">Controlled documents register · ${Q.plural(rows.length, 'document')}${hidden ? ' · ' + hidden + ' hidden by classification' : ''}</div></div>
-        <div class="btn-row"><button class="btn" data-act="docs-export">${Q.icon('download', 'ico-sm')} Export CSV</button>${Q.can('doc.create') ? h`<button class="btn btn-primary" data-act="new-doc">${Q.icon('plus', 'ico-sm')} New document</button>` : ''}</div></div>
+        <div class="btn-row"><a class="btn" href="#/documents/reviews">${Q.icon('review', 'ico-sm')} Reviews due</a><button class="btn" data-act="docs-export">${Q.icon('download', 'ico-sm')} Export CSV</button>${Q.can('doc.create') ? h`<button class="btn btn-primary" data-act="new-doc">${Q.icon('plus', 'ico-sm')} New document</button>` : ''}</div></div>
       ${Q.tip('documents', h`<b>Document Control.</b> Every amendment starts as a change request. The author edits the Word file in SharePoint, then the document moves Draft → In review → In approval (QA approvers approve here) → Signing (one Adobe Sign agreement) → Effective, and is published to the controlled SharePoint library. Open one to read it, compare versions, comment, or check its approval.`)}
       <div class="toolbar" role="search">
         <input class="input search" type="search" placeholder="Search ID, title or tag" value="${q.q || ''}" data-input="docs-search" aria-label="Search documents">
@@ -56,9 +56,9 @@
   Q.on['docs-search'] = Q.debounce(function (el) { Q.setQuery({ q: el.value }); var i = document.querySelector('[data-input="docs-search"]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250);
   Q.on.qfilter = function (el) { var p = {}; p[el.getAttribute('data-key')] = el.value; Q.setQuery(p); };
   Q.act['docs-export'] = function () {
-    var rows = [['ID', 'Title', 'Type', 'State', 'Version', 'Effective version', 'Classification', 'Tags', 'Owner', 'Last modified (UTC)']];
+    var rows = [['ID', 'Title', 'Type', 'State', 'Version', 'Effective version', 'Classification', 'Tags', 'Owner', 'Owning group', 'First issued (UTC)', 'Last modified (UTC)']];
     Object.keys(Q.S.docs).map(function (id) { return Q.S.docs[id]; }).filter(function (d) { return Q.canSee(d); }).forEach(function (d) {
-      var e = Q.effVer(d); rows.push([d.id, d.title, d.docType, d.state, Q.curVer(d).v, e ? e.v : '', d.classification, d.tags.join('; '), Q.fullName(d.owner), d.modified]);
+      var e = Q.effVer(d), fi = Q.firstIssued(d); rows.push([d.id, d.title, d.docType, d.state, Q.curVer(d).v, e ? e.v : '', d.classification, d.tags.join('; '), Q.fullName(d.owner), d.group || '', fi || '', d.modified]);
     });
     Q.exportCsv('documents-register.csv', rows, 'documents register');
   };
@@ -100,6 +100,7 @@
       var obs = Q.esign.active(d.id, 'doc-obsolete');
       if (obs && Q.esign.myTurn(obs)) acts.push(h`<button class="btn btn-primary" data-act="es-open-sign" data-id="${obs.id}">${Q.icon('sign', 'ico-sm')} Sign in Adobe Sign</button>`);
       if ((d.state === 'Effective') && (d.owner === me || d.author === me || Q.hasRole('qm'))) acts.push(h`<button class="btn" data-act="doc-newver" data-id="${d.id}">New version</button>`);
+      if (Q.wf.ar.canRaise(d)) acts.push(h`<button class="btn" data-act="ar-raise" data-id="${d.id}">Request an amendment</button>`);
       if (d.state === 'Effective' && Q.hasRole('qm') && !obs) acts.push(h`<button class="btn btn-danger" data-act="doc-obsolete" data-id="${d.id}">Make obsolete</button>`);
     }
     acts.push(h`<button class="btn" data-act="doc-download" data-id="${d.id}" data-v="${verSel.v}">${Q.icon('download', 'ico-sm')} PDF</button>`);
@@ -113,7 +114,8 @@
     else if (tab === 'approval') content = approvalTab(d);
     else content = viewer(d, verSel, q);
 
-    var effMonths = d.periodic ? 'Every ' + d.periodic.months + ' months' : 'Not scheduled';
+    var effMonths = 'Every ' + Q.reviewMonths(d) + ' months';
+    var ars = Q.wf.ar.forDoc(d.id), openArs = ars.filter(Q.wf.ar.isOpen), firstIssued = Q.firstIssued(d);
     var nextReview = Object.keys(Q.S.reviews).map(function (k) { return Q.S.reviews[k]; }).find(function (r) { return r.doc === d.id && r.state === 'Open'; });
     var pub = eff && eff.publish;
     var pubText = !pub ? '—' : pub.status === 'published' ? (pub.deleted ? 'v' + eff.v + ': file missing (integrity alert)' : 'v' + eff.v + ' in the controlled library') : pub.status === 'pending' ? 'v' + eff.v + ': waiting to publish' : pub.status === 'failed' ? 'v' + eff.v + ': publishing failed (see Administration → SharePoint)' : '—';
@@ -140,6 +142,8 @@
           <div class="card ctx-card"><span class="label">Details</span><dl class="dl">
             <div><dt>Owner</dt><dd>${Q.name(d.owner)}</dd></div><div><dt>Author</dt><dd>${Q.name(d.author)}</dd></div>
             <div><dt>Quality process</dt><dd>${d.process}</dd></div>
+            <div><dt>Owning group</dt><dd>${d.group || '—'}${Q.wf.doc.canSetGroup(d) ? h` <button class="btn-link" style="padding:0;min-height:0;font-size:13px" data-act="doc-group" data-id="${d.id}">Change</button>` : ''}</dd></div>
+            <div><dt>First issued</dt><dd>${firstIssued ? Q.fmtDate(firstIssued) : '—'}</dd></div>
             <div><dt>Change request</dt><dd>${cr ? h`${Q.recLink(cr.id, { short: true })} · ${cr.state}` : '—'}</dd></div>
             <div style="grid-column:1/-1"><dt>Word file (SharePoint Drafts library)</dt><dd>${d.draft ? h`<span class="small">${d.draft.name}</span><br><span class="small muted">Edited ${Q.fmtDateTime(d.draft.editedAt)} by ${Q.name(d.draft.editedBy)}</span>` : '—'}</dd></div>
             ${v.pdf ? h`<div style="grid-column:1/-1"><dt>Locked PDF of v${v.v}</dt><dd><span class="mono small" title="${v.pdf.hash}">SHA-256 ${v.pdf.hash.slice(0, 16)}…</span><br><span class="small muted">${v.verification ? 'Checked by ' + Q.fullName(v.verification.by) + ', ' + Q.fmtShort(v.verification.at) : 'Not checked yet'}</span></dd></div>` : ''}
@@ -164,6 +168,9 @@
             })}
             <div class="small muted mt-8">Reviewed and approved here, then signed in Adobe Sign in one agreement: author, reviewers, then QA approvers.</div>
           </div>
+          ${ars.length ? h`<div class="card ctx-card"><span class="label">Amendment requests${openArs.length ? ' · ' + openArs.length + ' open' : ''}</span>
+            ${ars.slice(0, 5).map(function (a) { return h`<div class="people-row"><span class="who"><span>${Q.arLink(a.id)} · P${a.priority} · ${a.reason}</span></span><span class="status-text">${a.state}</span></div>`; })}
+            <p class="small mt-8" style="margin-bottom:0"><a href="#/amendments?tab=all&doc=${d.id}">All requests for ${d.id}</a></p></div>` : ''}
           ${Q.esign.recordCard(d.id)}
           ${Q.linkedCard(d.id)}
           ${Q.activityCard(d.id)}
@@ -340,6 +347,14 @@
 
   // ---------- Document actions ----------
   function D(el) { return Q.S.docs[el.getAttribute('data-id')]; }
+  // Owning group: told when someone requests an amendment. The owner or a Quality Manager sets it.
+  Q.act['doc-group'] = function (el) {
+    var d = D(el);
+    Q.drawer.open({ kicker: d.id + ' · ' + d.title, title: 'Owning group', submitLabel: 'Save',
+      body: h`<div class="field"><label for="dg">Owning group</label><select class="select" id="dg" name="group"><option value="">None</option>${Q.S.groups.map(function (g) { return h`<option ${d.group === g.name ? 'selected' : ''}>${g.name}</option>`; })}</select>
+        <div class="help">The owning group is told when someone requests an amendment to ${d.id}, with the owner and the Quality Managers. It doesn’t change who must train on it (that is the training audience).</div></div>`,
+      submit: function (f) { try { Q.wf.doc.setGroup(d, f.group || null); } catch (e) { Q.toast(e.message, 'warn'); return; } Q.drawer.close(); Q.toast('Owning group saved · logged'); Q.refresh(); } });
+  };
   function toText(content) { return content.map(function (b) { return b.t === 'h' ? '## ' + b.x : b.x; }).join('\n\n'); }
   function fromText(t) { return t.split(/\n\s*\n/).map(function (s) { s = s.trim(); if (!s) return null; return /^##\s/.test(s) ? { t: 'h', x: s.replace(/^##\s*/, '') } : { t: 'p', x: s.replace(/\n/g, ' ') }; }).filter(Boolean); }
   // "Open in Word": authors edit the Word file in the SharePoint Drafts library. In the prototype this editor stands in
@@ -487,7 +502,7 @@
           <label class="radio-card"><input type="radio" name="kind" value="major" checked><span><b>Major</b><br><span class="small muted">Changes what people must do.</span></span></label>
           <label class="radio-card"><input type="radio" name="kind" value="minor"><span><b>Minor</b><br><span class="small muted">Wording, layout or corrections.</span></span></label></div></fieldset>
         <div class="field"><label for="ns">Why are you changing it? (required)</label><textarea class="textarea" id="ns" name="summary"></textarea></div>
-        <p class="small muted mt-16">This opens a change request for the new version, and you edit the Word file in the Drafts library. Either way it is reviewed, approved and signed in Adobe Sign; the QA approvers decide whether people need retraining. v${v.v} stays Effective until the new version’s agreement completes.</p>`,
+        <p class="small muted mt-16">This opens a change request for the new version, and you edit the Word file in the Drafts library. Either way it is reviewed, approved and signed in Adobe Sign; the QA approvers decide whether people need retraining. v${v.v} stays Effective until the new version’s agreement completes. For a change someone else asks for, use an amendment request.</p>`,
       submit: function (f, form) {
         if (!f.summary) return Q.fieldError(form, 'summary', 'Say why the document is changing.');
         var nv; try { nv = Q.wf.doc.newVersion(d, f.kind, f.summary); } catch (e) { Q.toast(e.message, 'warn'); return; }
@@ -510,7 +525,9 @@
   };
   function docHtml(d, v, bare) { // bare: the locked PDF that is checked, reviewed, approved and signed
     var me = Q.me(); var wm = bare ? null : WATERMARK[v.state];
-    var body = '<h1>' + Q.esc(d.id + ' ' + d.title) + '</h1><p><b>Version ' + v.v + '</b> · ' + Q.esc(v.state) + ' · ' + Q.esc(d.classification.toUpperCase()) + ' · Owner: ' + Q.esc(Q.fullName(d.owner)) + '</p>' + (wm ? '<div class="wm">' + wm + '</div>' : '') +
+    var fi = Q.firstIssued(d);
+    var body = '<h1>' + Q.esc(d.id + ' ' + d.title) + '</h1><p><b>Version ' + v.v + '</b> · ' + Q.esc(v.state) + ' · ' + Q.esc(d.classification.toUpperCase()) + ' · Owner: ' + Q.esc(Q.fullName(d.owner)) + '</p>' +
+      '<p>First issued: ' + (fi ? Q.fmtDate(fi) : 'not yet issued') + (v.approvedAt ? ' · This version approved: ' + Q.fmtDate(v.approvedAt) : '') + '</p><p><b>Change summary:</b> ' + Q.esc(v.summary || '—') + '</p>' + (wm ? '<div class="wm">' + wm + '</div>' : '') +
       v.content.map(function (b) { return b.t === 'h' ? '<h2>' + Q.esc(b.x) + '</h2>' : '<p>' + Q.esc(b.x) + '</p>'; }).join('');
     if (v.signatures.length && !bare) body += '<h2 style="page-break-before:always">Signature manifest</h2>' + (v.agreement ? '<p>Approved through Adobe Sign · agreement <span class="mono">' + v.agreement + '</span></p>' : v.migrated ? '<p>Approved in KSTARRS before go-live (migrated record).</p>' : '') + '<table><tr><th>Signer</th><th>Meaning</th><th>Signed (UTC)</th><th>Signature</th></tr>' + v.signatures.map(function (s) { return '<tr><td>' + Q.esc(Q.fullName(s.user)) + '</td><td>' + Q.esc(s.meaning) + '</td><td>' + Q.fmtUtc(s.at) + '</td><td>' + (s.source ? s.source + ' · ' : '') + s.id + '</td></tr>'; }).join('') + '</table><p>' + Q.esc(v.signatures[0].statement || Q.statementFor('Approved')) + '</p><p>Content SHA-256: <span class="mono">' + v.hash + '</span></p>';
     body += bare ? '<div class="foot">' + Q.esc(d.id) + ' · version ' + Q.esc(v.v) + ' · Page 1 of 1</div>' : '<div class="foot">Downloaded by ' + Q.esc(me.name) + ' on ' + Q.fmtDate(new Date()) + ' (' + Q.fmtUtc(new Date().toISOString()) + '). Uncontrolled when printed.</div>';
@@ -553,14 +570,14 @@
           ${st.source === 'upload' ? h`<div class="field full"><label for="nf">File</label><input class="input" type="file" id="nf" name="file" accept=".docx,.pdf,.xlsx"></div>` : ''}
           <div class="field"><label for="no">Owner</label><select class="select" id="no" name="owner">${users.map(function (u) { return h`<option value="${u.id}" ${u.id === Q.S.session.userId ? 'selected' : ''}>${u.name}</option>`; })}</select></div>
           <div class="field"><label for="np">Quality process</label><select class="select" id="np" name="process">${Q.PROCESSES.map(function (p) { return h`<option>${p}</option>`; })}</select></div>
-          <div class="field"><label for="nm">Periodic review</label><select class="select" id="nm" name="months"><option value="12">Every 12 months</option><option value="6">Every 6 months</option><option value="24">Every 24 months</option></select></div>
+          <div class="field"><label>Periodic review</label><div class="small" id="nd-rv" style="padding-top:10px">Every ${Q.reviewMonths({ docType: st.type })} months</div><div class="help">Set per document type in Administration → Settings.</div></div>
           <div class="field full"><label for="ntg">Tags</label><input class="input" id="ntg" name="tags" placeholder="e.g. A.7.7, Clause 7.5"><div class="help">Separate with commas.</div></div>
         </div>
         <p class="small muted mt-16">VeQMS creates the Word file in the SharePoint Drafts library and opens a change request for v0.1. The change request closes when the document becomes Effective.</p>
         <div class="label mt-24 mb-8">Who must train on it (read and understood)</div>${Q.audienceFields({ groups: [], roles: [], users: [], days: 14, quiz: false })}`;
     }
     Q.on['nd-src'] = function (el) { st.source = el.value; Q.drawer.paint(); };
-    Q.on['nd-type'] = function (el) { st.type = el.value; var n = document.getElementById('nd-no'); if (n) n.textContent = nextNo(); };
+    Q.on['nd-type'] = function (el) { st.type = el.value; var n = document.getElementById('nd-no'); if (n) n.textContent = nextNo(); var r = document.getElementById('nd-rv'); if (r) r.textContent = 'Every ' + Q.reviewMonths({ docType: st.type }) + ' months'; };
     Q.drawer.open({
       kicker: 'Document Control', title: 'New document', submitLabel: 'Create draft', body: body,
       submit: function (f, form) {
@@ -569,7 +586,7 @@
         var prefix = Q.DOC_TYPES.find(function (t) { return t.type === f.type; }).prefix;
         var content = null;
         if (st.source === 'upload') content = [{ t: 'h', x: 'Imported from ' + f.file[0].name }, { t: 'p', x: '[Converted to PDF on our server after a clean malware scan. Text extraction appears here in production.]' }];
-        var d = Q.wf.doc.create({ prefix: prefix, docType: f.type, title: f.title, classification: f.classification, owner: f.owner, process: f.process, template: st.source === 'template' ? f.template : null, sourceFile: st.source === 'upload' ? f.file[0].name : null, audience: Q.audienceFrom(f), months: f.months, tags: f.tags ? f.tags.split(',').map(function (s) { return s.trim(); }).filter(Boolean) : [], content: content });
+        var d = Q.wf.doc.create({ prefix: prefix, docType: f.type, title: f.title, classification: f.classification, owner: f.owner, process: f.process, template: st.source === 'template' ? f.template : null, sourceFile: st.source === 'upload' ? f.file[0].name : null, audience: Q.audienceFrom(f), months: Q.reviewMonths({ docType: f.type }), tags: f.tags ? f.tags.split(',').map(function (s) { return s.trim(); }).filter(Boolean) : [], content: content });
         Q.drawer.close(); Q.toast(d.id + ' created · ' + Q.curVer(d).cr + ' opened · Word file in the Drafts library'); Q.go('#/documents/' + d.id);
       }
     });

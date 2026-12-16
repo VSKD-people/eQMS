@@ -305,20 +305,24 @@
     assign({ kind: 'resubmit', record: d.id, assignee: d.author, due: due(5), note: back.why });
     Q.fire('sent.back', { record: d.id, to: ag.signers.map(function (s) { return s.u; }).filter(function (u, i, a) { return u !== me() && a.indexOf(u) === i; }), reason: back.why });
   };
-  D.newVersion = function (d, kind, summary) {
+  // o.author: who makes the change (an approved amendment request names them); otherwise the person starting it.
+  D.newVersion = function (d, kind, summary, o) {
+    o = o || {};
     if (d.state !== 'Effective') throw new Error('Start a new version from the effective one.');
+    var author = o.author || me();
     var cur = Q.curVer(d), parts = cur.v.split('.');
     var nv = kind === 'major' ? (+parts[0] + 1) + '.0' : parts[0] + '.' + (+parts[1] + 1);
-    var v = { v: nv, kind: kind, state: 'Draft', summary: summary || '', created: now(), createdBy: me(), content: Q.clone(cur.content), approvedAt: null, signatures: [], pdf: null, verification: null, retrain: true, retrainReason: null };
+    var v = { v: nv, kind: kind, state: 'Draft', summary: summary || '', created: now(), createdBy: author, content: Q.clone(cur.content), approvedAt: null, signatures: [], pdf: null, verification: null, retrain: true, retrainReason: null };
     v.hash = Q.sha256(Q.canon(v.content));
-    d.versions.push(v); d.state = 'Draft'; d.author = me();
-    d.draft = d.draft || draftFile(d); d.draft.editedAt = now(); d.draft.editedBy = me();
+    d.versions.push(v); d.state = 'Draft'; d.author = author;
+    d.draft = d.draft || draftFile(d); d.draft.editedAt = now(); d.draft.editedBy = author;
     d.reviewers.forEach(function (r) { r.status = 'Not started'; delete r.at; });
+    if (o.reviewer && !d.reviewers.some(function (r) { return r.u === o.reviewer; })) d.reviewers.push({ u: o.reviewer, status: 'Not started' });
     d.approvers.forEach(function (a) { a.status = 'Waiting'; delete a.at; delete a.retrain; delete a.retrainReason; delete a.signedAt; });
     d.comments = [];
-    Q.audit('version', 'Document', d.id, 'Started ' + kind + ' version v' + nv + ' of ' + d.id + ': ' + (summary || ''), { state: 'Effective' }, { state: 'Draft', version: nv });
-    C.openForVersion(d, v, summary || 'New version', kind === 'major' ? 'Major' : 'Minor');
-    assign({ kind: 'author', record: d.id, assignee: me(), due: due(7), note: 'Edit the Word file; update the version to v' + nv + ' on the cover and in the footer' });
+    Q.audit('version', 'Document', d.id, 'Started ' + kind + ' version v' + nv + ' of ' + d.id + (author !== me() ? ' (written by ' + Q.fullName(author) + ')' : '') + ': ' + (summary || ''), { state: 'Effective' }, { state: 'Draft', version: nv, author: Q.fullName(author) });
+    C.openForVersion(d, v, summary || 'New version', kind === 'major' ? 'Major' : 'Minor', author);
+    assign({ kind: 'author', record: d.id, assignee: author, due: due(7), note: 'Edit the Word file; update the version to v' + nv + ' on the cover and in the footer' });
     Q.save();
     return v;
   };
@@ -329,17 +333,64 @@
     D.setState(d, 'Effective', d.id + ' v' + v.v + ' is Effective' + (d.versions.length > 1 ? '; previous version Superseded' : ''));
     Q.closeTasks(function (t) { return t.record === d.id && (t.kind === 'fyi' || t.kind === 'esign-sign' || t.kind === 'approve-doc'); });
     C.closeForVersion(d, v);
-    // Schedule the next periodic review
-    if (d.periodic) {
-      var nextDue = Q.iso(Q.addDays(new Date(), Math.round(d.periodic.months * 30.4)));
-      var id = Q.nextId('PR');
-      Q.S.reviews[id] = { id: id, doc: d.id, reviewer: d.owner, due: nextDue, notice: d.periodic.notice, approval: d.periodic.approval, created: now(), state: 'Open' };
-    }
+    AR.completeFor(d, v);
+    scheduleReview(d, v);
     Q.notify({ to: d.owner, kind: 'info', channels: ['in-app', 'email'], record: d.id, title: d.id + ' v' + v.v + ' is now Effective', body: d.title });
     Q.fire('doc.effective', { record: d.id });
     // The locked PDF goes to the controlled SharePoint library; the superseded file stays there, marked Superseded.
     if (Q.sp) Q.sp.publish(d, v);
   };
+  // RULE-17 (16 December 2026): one periodic review is open per document. When a version becomes Effective its next
+  // review is scheduled (the period is set per document type in Settings), and an earlier review still open closes as
+  // Superseded. An amendment request the daily job raised for that review and nobody has decided yet is withdrawn.
+  Q.reviewMonths = function (d) { var st = Q.S.settings; return (st.reviewMonths || {})[d.docType] || st.defaultReviewMonths || 12; };
+  function addMonths(iso, n) { var x = new Date(iso); x.setMonth(x.getMonth() + n); return x.toISOString(); }
+  function scheduleReview(d, v) {
+    var months = Q.reviewMonths(d), id = Q.nextId('PR');
+    Q.S.reviews[id] = { id: id, doc: d.id, ver: v.v, reviewer: d.owner, due: addMonths(now(), months), notice: (d.periodic || {}).notice || 60, approval: d.periodic ? d.periodic.approval !== false : true, created: now(), state: 'Open' };
+    Q.audit('review.schedule', 'Periodic review', id, 'Scheduled periodic review ' + id + ' of ' + d.id + ' v' + v.v + ' (every ' + months + ' months), due ' + Q.fmtDate(Q.S.reviews[id].due), null, { due: Q.S.reviews[id].due, months: months }, { actor: 'system' });
+    var r = closeEarlierReviews(d, v, id);
+    if (r.closed.length && rule('RULE-17')) ran(rule('RULE-17'), { record: d.id }, 'Done', 'Closed ' + r.closed.join(', ') + ' as superseded by ' + id + (r.withdrawn.length ? '; withdrew ' + r.withdrawn.join(', ') : ''));
+    return id;
+  }
+  function closeEarlierReviews(d, v, keep) {
+    var out = { closed: [], withdrawn: [] };
+    Object.keys(Q.S.reviews).map(function (k) { return Q.S.reviews[k]; }).filter(function (r) { return r.doc === d.id && r.state === 'Open' && r.id !== keep; }).forEach(function (r) {
+      r.state = 'Superseded'; r.closedAt = now(); r.supersededBy = keep;
+      Q.audit('review.supersede', 'Periodic review', r.id, r.id + ' closed as superseded: ' + d.id + ' v' + v.v + ' is Effective and ' + keep + ' is its next review (RULE-17)', { state: 'Open' }, { state: 'Superseded', supersededBy: keep }, { actor: 'system' });
+      Q.closeTasks(function (t) { return t.record === r.id; });
+      out.closed.push(r.id);
+      out.withdrawn = out.withdrawn.concat(AR.withdrawForReview(d, r, d.id + ' v' + v.v + ' became Effective, so periodic review ' + r.id + ' closed as superseded and ' + keep + ' is scheduled for the new version.'));
+    });
+    return out;
+  }
+  // The daily job's catch-up: a document whose Effective version has a newer review open than an older one still open.
+  function catchUpReviews() {
+    var n = 0;
+    Object.keys(Q.S.docs).forEach(function (k) {
+      var d = Q.S.docs[k], v = Q.effVer(d); if (!v) return;
+      var open = Object.keys(Q.S.reviews).map(function (x) { return Q.S.reviews[x]; }).filter(function (r) { return r.doc === k && r.state === 'Open'; }).sort(Q.by('created', -1));
+      if (open.length < 2) return;
+      var r = closeEarlierReviews(d, v, open[0].id); n += r.closed.length;
+      if (r.closed.length && rule('RULE-17')) ran(rule('RULE-17'), { record: d.id }, 'Done', 'Daily catch-up: closed ' + r.closed.join(', ') + ' as superseded by ' + open[0].id);
+    });
+    return n;
+  }
+  // First issue date: when the first version became Effective (approved), for the register, reviews due and the PDF.
+  Q.firstIssued = function (d) {
+    var v = d.versions.filter(function (x) { return x.approvedAt && ['Effective', 'Superseded', 'Obsolete'].indexOf(x.state) >= 0; }).sort(Q.by('approvedAt'))[0];
+    return v ? v.approvedAt : null;
+  };
+  // Owning group: told when someone requests an amendment. The owner or a Quality Manager sets it.
+  D.canSetGroup = function (d) { return !Q.readOnly() && d.state !== 'Obsolete' && (d.owner === me() || Q.hasRole('qm')); };
+  D.setGroup = function (d, group) {
+    if (!D.canSetGroup(d)) throw new Error('Only the document’s owner or a Quality Manager can set its owning group.');
+    if (group && !Q.S.groups.some(function (g) { return g.name === group; })) throw new Error('That group doesn’t exist.');
+    var before = d.group || null; d.group = group || null;
+    Q.audit('update', 'Document', d.id, 'Owning group of ' + d.id + ': ' + (before || 'none') + ' → ' + (d.group || 'none'), { group: before }, { group: d.group });
+    Q.save();
+  };
+
   // ag: the completed Adobe Sign agreement that approved it (the app always passes one; tests may call it directly).
   D.obsolete = function (d, reason, ag) {
     var v = Q.effVer(d) || Q.curVer(d);
@@ -405,9 +456,22 @@
   };
   Q.trOpen = function (a) { return !a.completed && !a.closed && !a.leaver && !a.noRetrain && ['Assigned', 'Overdue'].indexOf(Q.trStatus(a)) >= 0; };
   function trSnap(a) { return { person: Q.fullName(a.user), document: a.doc, title: a.title, version: a.ver, allocatedBy: a.allocatedBy === 'system' ? 'System' : Q.fullName(a.allocatedBy), reason: a.allocReason, assigned: a.assigned, due: a.due, completed: a.completed }; }
+  // The change summary of the version a record is for: shown on the record and in the allocation notice.
+  Q.verSummary = function (a) { var d = Q.S.docs[a.doc], v = d && d.versions.find(function (x) { return x.v === a.ver; }); return v ? v.summary : ''; };
+  // Whole days between the due date and completion (or today, while still open). Positive: late; 0: on time; null: no
+  // due date, closed, or still open and not yet late.
+  Q.daysLate = function (a) {
+    if (!a.due) return null;
+    var end = a.completed ? new Date(a.completed) : (a.closed || a.leaver) ? null : new Date();
+    if (!end) return null;
+    var n = Math.floor((end - new Date(a.due)) / 86400000);
+    if (!a.completed) return n > 0 ? n : null;
+    return n > 0 ? n : 0;
+  };
   function trTask(a) {
     Q.addTask({ kind: 'training', record: a.doc, assignee: a.user, due: a.due, ref: a.id });
-    Q.notify({ to: a.user, kind: 'action', channels: ['in-app', 'email', 'push'], record: a.doc, rule: 'RULE-09', title: 'New training: ' + a.doc + ' ' + a.title + ' v' + a.ver, body: a.allocReason + ' · ' + Q.relDue(a.due).text });
+    var sum = Q.verSummary(a);
+    Q.notify({ to: a.user, kind: 'action', channels: ['in-app', 'email', 'push'], record: a.doc, rule: 'RULE-09', title: 'New training: ' + a.doc + ' ' + a.title + ' v' + a.ver, body: a.allocReason + ' · ' + Q.relDue(a.due).text + (sum ? ' · What changed: ' + sum : '') });
   }
   function closeOpen(a, why) {
     if (a.completed || a.closed) return;
@@ -535,9 +599,9 @@
   // Every amendment starts as a change request. Phase 1 keeps it minimal: creating a document or starting a new version
   // opens one in execution, linked to the version it produces, and it closes when that version is Effective. The full
   // change control screens (plan, review, actions, effectiveness) are Phase 2.
-  C.openForVersion = function (d, v, why, size) {
+  C.openForVersion = function (d, v, why, size, owner) {
     var id = Q.nextId('CR');
-    var cr = { id: id, title: (d.id + ' v' + v.v + ': ' + d.title).slice(0, 200), size: size, state: 'In execution', classification: d.classification, owner: me(), createdBy: me(), process: d.process, created: now(), reviewDue: null, route: 'parallel',
+    var cr = { id: id, title: (d.id + ' v' + v.v + ': ' + d.title).slice(0, 200), size: size, state: 'In execution', classification: d.classification, owner: owner || me(), createdBy: me(), process: d.process, created: now(), reviewDue: null, route: 'parallel',
       description: why, reason: why, impact: 'Readers of ' + d.id + ' and everyone in its training audience.', impacted: [String(d.process || '').replace('ISMS · ', '')], items: [d.id], reviewers: [], approvers: [],
       actions: [], attachments: [], effectiveness: { criteria: 'Closes when ' + d.id + ' v' + v.v + ' is Effective.', result: null }, signatures: [], forVersion: { doc: d.id, ver: v.v } };
     Q.S.crs[id] = cr; v.cr = id;
@@ -744,10 +808,10 @@
     noUpdate: function (r, ag) {
       var d = Q.S.docs[r.doc];
       r.state = 'Completed'; r.outcome = 'No update needed'; r.completedAt = now(); r.agreement = ag.id;
-      var nextDue = Q.iso(Q.addDays(new Date(), Math.round((d.periodic ? d.periodic.months : 12) * 30.4)));
+      var nextDue = addMonths(now(), Q.reviewMonths(d));
       r.nextDue = nextDue;
       var id = Q.nextId('PR');
-      Q.S.reviews[id] = { id: id, doc: r.doc, reviewer: r.reviewer, due: nextDue, notice: r.notice, approval: r.approval, created: now(), state: 'Open' };
+      Q.S.reviews[id] = { id: id, doc: r.doc, ver: (Q.effVer(d) || Q.curVer(d)).v, reviewer: r.reviewer, due: nextDue, notice: r.notice, approval: r.approval, created: now(), state: 'Open' };
       Q.audit('review', 'Periodic review', r.id, 'Periodic review of ' + r.doc + ': no update needed (signed in Adobe Sign, agreement ' + ag.id + '); next review ' + Q.fmtDate(nextDue), null, null, { actor: 'system' });
       Q.closeTasks(function (t) { return t.record === r.id; });
       Q.save();
@@ -766,6 +830,206 @@
       Q.audit('review', 'Periodic review', r.id, 'Periodic review of ' + r.doc + ': needs update → ' + r.followUp);
       Q.save();
       return r.followUp;
+    }
+  };
+
+  // ---------- Amendment requests (meeting of 1 December 2026) ----------
+  // Anyone except the auditor asks for a controlled document to change: request type, priority 1 or 2, minor or major,
+  // and what needs to change. The owner, the owning group and the Quality Managers are told; the owner or a Quality
+  // Manager approves (which starts the new version, written by the person they name, with the reviewer they name) or
+  // rejects with a note. It is a decision in VeQMS, audited, not an Adobe Sign signature. The request completes when
+  // that version is Effective. Requested → In progress → Completed, or Rejected, or Withdrawn (RULE-17).
+  var AR = wf.ar = {};
+  AR.REASONS = ['Periodic review', 'Process change', 'Error or correction', 'Regulatory or audit', 'Other'];
+  AR.list = function () { return Object.keys(Q.S.amendments || {}).map(function (k) { return Q.S.amendments[k]; }); };
+  AR.forDoc = function (docId) { return AR.list().filter(function (a) { return a.doc === docId; }).sort(Q.by('raisedAt', -1)); };
+  AR.isOpen = function (a) { return a.state === 'Requested' || a.state === 'In progress'; };
+  AR.overdue = function (a) { return AR.isOpen(a) && a.targetAt < now(); };
+  function qms() { return Q.S.users.filter(function (u) { return u.roles.indexOf('qm') >= 0 && u.status === 'Active'; }).map(function (u) { return u.id; }); }
+  function uniq(list) { return list.filter(function (x, i, l) { return x && l.indexOf(x) === i; }); }
+  AR.canRaise = function (d) { return !!d && !Q.readOnly() && d.state !== 'Obsolete' && Q.canSee(d); };
+  AR.canDecide = function (a, uid) {
+    uid = uid || me(); var d = Q.S.docs[a.doc], u = Q.user(uid);
+    return a.state === 'Requested' && !!d && u.roles.indexOf('auditor') < 0 && (u.roles.indexOf('qm') >= 0 || d.owner === uid) && (uid !== me() || !Q.readOnly());
+  };
+  AR.target = function (priority, from) { var days = (Q.S.settings.amendTargets || {})[priority] || (priority === 1 ? 5 : 30); return Q.iso(Q.addDays(from ? new Date(from) : new Date(), days)); };
+  function insertRequest(d, by, o, reviewId) {
+    var id = Q.nextId('AR'), ev = Q.effVer(d) || Q.curVer(d);
+    var a = { id: id, doc: d.id, verAtRequest: ev.v, raisedBy: by, raisedAt: now(), reason: o.reason, description: o.description, priority: o.priority, size: o.size, targetAt: AR.target(o.priority),
+      state: 'Requested', decidedBy: null, decidedAt: null, decisionNote: null, taskOwner: null, reviewer: null, newVer: null, review: reviewId || null, completedAt: null, withdrawnAt: null, overdueNotifiedAt: null };
+    Q.S.amendments[id] = a;
+    Q.audit('amendment.raise', 'Document', d.id, id + ': ' + (by ? 'amendment requested (' + o.reason + ', priority ' + o.priority + ', ' + o.size.toLowerCase() + '): ' + o.description : 'raised by the daily job for periodic review ' + reviewId + ' (Periodic review, priority 2, minor)'), null,
+      { request: id, reason: o.reason, priority: o.priority, size: o.size }, by ? null : { actor: 'system' });
+    // The owner, the owning group and the Quality Managers are told; the owner and Quality Managers can decide.
+    var deciders = uniq([d.owner].concat(qms()));
+    var told = uniq(deciders.concat(d.group ? Q.usersInGroup(d.group).map(function (u) { return u.id; }) : [])).filter(function (u) { return u !== by; });
+    Q.notify({ to: told, kind: o.priority === 1 ? 'action' : 'info', mandatory: o.priority === 1, channels: ['in-app', 'email'], record: d.id, href: '#/amendments/' + id, title: 'Amendment requested: ' + d.id + ' (priority ' + o.priority + ')', body: o.description });
+    deciders.forEach(function (u) { Q.addTask({ kind: 'amendment-decide', record: d.id, ref: id, assignee: u, due: a.targetAt, href: '#/amendments/' + id, title: id + ' · ' + d.id + ' ' + d.title, note: id + ': approve or reject (priority ' + o.priority + ')' }); });
+    return a;
+  }
+  AR.raise = function (docId, o) {
+    var d = Q.S.docs[docId];
+    if (!d) throw new Error('That document doesn’t exist.');
+    if (!AR.canRaise(d)) throw new Error(d.state === 'Obsolete' ? d.id + ' is obsolete.' : 'Your role can’t request amendments.');
+    var desc = String(o.description || '').trim(), priority = +o.priority === 1 ? 1 : +o.priority === 2 ? 2 : 0;
+    if (AR.REASONS.indexOf(o.reason) < 0) throw new Error('Choose a request type.');
+    if (!priority) throw new Error('Choose priority 1 or 2.');
+    if (['Major', 'Minor'].indexOf(o.size) < 0) throw new Error('Choose minor or major.');
+    if (desc.length < 5) throw new Error('Say what needs to change, and why.');
+    var a = insertRequest(d, me(), { reason: o.reason, description: desc, priority: priority, size: o.size });
+    Q.save();
+    return a;
+  };
+  // Approve: start the new version (minor or major by the request's size), written by the task owner, with the reviewer
+  // pre-selected. Reject: a note of at least 5 characters. Either way the person who raised it is told.
+  AR.decide = function (id, o) {
+    var a = Q.S.amendments[id]; if (!a) throw new Error('That amendment request doesn’t exist.');
+    var d = Q.S.docs[a.doc];
+    if (a.state !== 'Requested') throw new Error(a.id + ' has already been decided.');
+    if (!AR.canDecide(a)) throw new Error('Only the document’s owner or a Quality Manager can decide this request.');
+    var note = String(o.note || '').trim();
+    function tellRaiser(title, body) { if (a.raisedBy && a.raisedBy !== me()) Q.notify({ to: a.raisedBy, kind: 'info', channels: ['in-app', 'email'], record: d.id, href: '#/amendments/' + a.id, title: title, body: body }); }
+    if (!o.approve) {
+      if (note.length < 5) throw new Error('Say why the request is rejected.');
+      a.state = 'Rejected'; a.decidedBy = me(); a.decidedAt = now(); a.decisionNote = note;
+      Q.audit('amendment.reject', 'Document', d.id, a.id + ' rejected by ' + Q.fullName(me()) + ': ' + note, { state: 'Requested' }, { state: 'Rejected' });
+      Q.closeTasks(function (t) { return t.kind === 'amendment-decide' && t.ref === a.id; });
+      tellRaiser(a.id + ' rejected: ' + d.id, note);
+      Q.save();
+      return a;
+    }
+    if (d.state !== 'Effective') throw new Error(d.id + ' already has a version in progress (' + d.state + '). Finish or return it first.');
+    var owner = o.taskOwner && Q.user(o.taskOwner);
+    if (!o.taskOwner) throw new Error('Choose who makes the change.');
+    if (!owner || owner.status !== 'Active' || owner.roles.indexOf('auditor') >= 0) throw new Error('The person making the change must be an active user who can edit.');
+    if (o.reviewer && o.reviewer === o.taskOwner) throw new Error('The reviewer must be someone other than the person making the change.');
+    if (o.reviewer && Q.user(o.reviewer).status !== 'Active') throw new Error('The reviewer must be an active user.');
+    var nv = D.newVersion(d, a.size === 'Major' ? 'major' : 'minor', a.id + ': ' + a.description, { author: owner.id, reviewer: o.reviewer || null });
+    a.state = 'In progress'; a.decidedBy = me(); a.decidedAt = now(); a.decisionNote = note || null; a.taskOwner = owner.id; a.reviewer = o.reviewer || null; a.newVer = nv.v;
+    Q.audit('amendment.approve', 'Document', d.id, a.id + ' approved by ' + Q.fullName(me()) + ': ' + owner.name + ' makes the change as v' + nv.v + (o.reviewer ? ', ' + Q.fullName(o.reviewer) + ' reviews' : ''), { state: 'Requested' }, { state: 'In progress', version: nv.v, taskOwner: owner.name, reviewer: o.reviewer ? Q.fullName(o.reviewer) : null });
+    Q.closeTasks(function (t) { return t.kind === 'amendment-decide' && t.ref === a.id; });
+    Q.notify({ to: owner.id, kind: 'action', channels: ['in-app', 'email'], record: d.id, title: 'Please make the change to ' + d.id + ' (' + a.id + ')', body: a.description });
+    if (o.reviewer) Q.notify({ to: o.reviewer, kind: 'info', channels: ['in-app', 'email'], record: d.id, title: 'You will review ' + d.id + ' v' + nv.v + ' (' + a.id + ')', body: a.description });
+    tellRaiser(a.id + ' approved: ' + d.id + ' v' + nv.v + ' started', owner.name + ' makes the change.' + (note ? ' ' + note : ''));
+    Q.save();
+    return a;
+  };
+  // The version an approved request started is Effective.
+  AR.completeFor = function (d, v) {
+    AR.list().filter(function (a) { return a.doc === d.id && a.state === 'In progress' && a.newVer === v.v; }).forEach(function (a) {
+      a.state = 'Completed'; a.completedAt = now();
+      Q.audit('amendment.complete', 'Document', d.id, a.id + ' completed: the new version is Effective', { state: 'In progress' }, { state: 'Completed' }, { actor: 'system' });
+      if (a.raisedBy) Q.notify({ to: a.raisedBy, kind: 'info', channels: ['in-app'], record: d.id, href: '#/amendments/' + a.id, title: a.id + ' completed: ' + d.id + ' updated', body: a.description });
+    });
+  };
+  // RULE-17: the review a request was raised for closed because a new version became Effective. A request still waiting
+  // for a decision is withdrawn; one already decided stays as it is. Only requests the daily job raised are linked to a
+  // review, so a person's request is never withdrawn.
+  AR.withdrawForReview = function (d, review, why) {
+    var w = AR.list().filter(function (a) { return a.review === review.id && a.state === 'Requested'; });
+    w.forEach(function (a) {
+      a.state = 'Withdrawn'; a.withdrawnAt = now(); a.decisionNote = 'Withdrawn automatically: ' + why;
+      Q.audit('amendment.withdraw', 'Document', d.id, a.id + ' withdrawn automatically: ' + why, { state: 'Requested' }, { state: 'Withdrawn' }, { actor: 'system' });
+      Q.closeTasks(function (t) { return t.kind === 'amendment-decide' && t.ref === a.id; });
+      Q.notify({ to: uniq([d.owner].concat(qms())), kind: 'info', channels: ['in-app'], record: d.id, href: '#/amendments/' + a.id, title: a.id + ' withdrawn: ' + d.id + ' has a new Effective version', body: why });
+    });
+    return w.map(function (a) { return a.id; });
+  };
+  // Daily (06:00 UTC in the platform): close an earlier review still open (RULE-17 catch-up); flag requests past their
+  // target once (the task owner, or the deciders while still requested); raise a request for every open periodic review
+  // due within 30 days, unless the document already has an open request or one was raised for that review.
+  AR.housekeeping = function () {
+    var superseded = catchUpReviews();
+    var late = AR.list().filter(function (a) { return AR.overdue(a) && !a.overdueNotifiedAt; });
+    late.forEach(function (a) {
+      var d = Q.S.docs[a.doc];
+      var to = a.state === 'In progress' && a.taskOwner ? [a.taskOwner] : uniq([d.owner].concat(qms()));
+      Q.notify({ to: to, kind: 'overdue', mandatory: true, channels: ['in-app', 'email'], record: d.id, href: '#/amendments/' + a.id, title: a.id + ' is past its target (' + d.id + ', priority ' + a.priority + ')', body: a.description });
+      a.overdueNotifiedAt = now();
+      Q.audit('amendment.overdue', 'Document', d.id, a.id + ' is past its target: ' + to.map(Q.fullName).join(', ') + ' told', null, null, { actor: 'system' });
+    });
+    var days = Q.S.settings.reviewRequestDays || 30, limit = Q.iso(Q.addDays(new Date(), days)), raised = 0;
+    Object.keys(Q.S.reviews).map(function (k) { return Q.S.reviews[k]; }).filter(function (r) {
+      var d = Q.S.docs[r.doc];
+      return r.state === 'Open' && r.due < limit && d && d.state !== 'Obsolete' && !AR.list().some(function (a) { return a.doc === r.doc && (AR.isOpen(a) || a.review === r.id); });
+    }).forEach(function (r) {
+      var d = Q.S.docs[r.doc];
+      insertRequest(d, null, { reason: 'Periodic review', priority: 2, size: 'Minor', description: 'Periodic review due ' + r.due.slice(0, 10) + ': check ' + d.id + ' is still fit for purpose. Approve to start a new version, or reject with a note if no change is needed (the review outcome itself is signed separately).' }, r.id);
+      raised++;
+    });
+    return { overdue: late.length, raised: raised, superseded: superseded };
+  };
+  // The daily job: training reminders are sent separately (Training → Records); this runs the amendment housekeeping.
+  Q.dailyJob = function (manual) {
+    var r = AR.housekeeping();
+    Q.S.settings.lastDailyJob = now();
+    Q.audit('job.daily', 'Automation', 'DAILY', 'Daily job' + (manual ? ' (run now by ' + Q.fullName(me()) + ')' : '') + ': ' + (r.superseded ? Q.plural(r.superseded, 'earlier review') + ' closed as superseded' : 'no earlier reviews left open') + ', ' +
+      (r.overdue ? Q.plural(r.overdue, 'request') + ' flagged overdue' : 'no new overdue requests') + ', ' + (r.raised ? Q.plural(r.raised, 'request') + ' raised for reviews due within ' + (Q.S.settings.reviewRequestDays || 30) + ' days' : 'no reviews newly due within ' + (Q.S.settings.reviewRequestDays || 30) + ' days'), null, r, manual ? null : { actor: 'system' });
+    Q.save();
+    return r;
+  };
+  // Opened on a later day than the last run: run it once, as the platform's 06:00 job would have.
+  Q.dailyCatchUp = function () {
+    var last = Q.S.settings.lastDailyJob;
+    if (last && last.slice(0, 10) >= new Date().toISOString().slice(0, 10)) return null;
+    return Q.dailyJob(false);
+  };
+
+  // ---------- Groups ----------
+  // Groups from Entra ID are managed there (read-only here). VeQMS groups are managed by a System Administrator:
+  // members, description, and a CSV import (Group,Email). People added get the training the group must do; open
+  // training closes for people removed.
+  wf.group = {
+    canManage: function (g) { return !!g && g.source === 'VeQMS' && Q.can('admin.users'); },
+    create: function (name, desc) {
+      name = String(name || '').trim();
+      if (!Q.can('admin.users')) throw new Error('Only a System Administrator can create groups.');
+      if (name.length < 2) throw new Error('Give the group a name.');
+      if (Q.S.groups.some(function (g) { return g.name.toLowerCase() === name.toLowerCase(); })) throw new Error('A group called ' + name + ' already exists.');
+      var g = { name: name, desc: String(desc || '').trim(), source: 'VeQMS' };
+      Q.S.groups.push(g);
+      Q.audit('group.create', 'Group', name, 'Created the VeQMS group ' + name, null, { name: name, description: g.desc });
+      Q.save(); return g;
+    },
+    setDesc: function (g, desc) {
+      if (!wf.group.canManage(g)) throw new Error('Groups from Entra ID are managed there.');
+      var b = g.desc; g.desc = String(desc || '').trim();
+      Q.audit('group.update', 'Group', g.name, 'Changed the description of ' + g.name, { description: b }, { description: g.desc });
+      Q.save();
+    },
+    // members: user ids. Your own groups can't be changed by you.
+    setMembers: function (g, members) {
+      if (!wf.group.canManage(g)) throw new Error('Groups from Entra ID are managed there.');
+      var before = Q.S.users.filter(function (u) { return u.groups.indexOf(g.name) >= 0; }).map(function (u) { return u.id; });
+      var add = members.filter(function (u) { return before.indexOf(u) < 0 && u !== me(); }), remove = before.filter(function (u) { return members.indexOf(u) < 0 && u !== me(); });
+      var trained = 0, closed = 0;
+      add.forEach(function (id) { var u = Q.user(id); if (u.status !== 'Active') return; u.groups.push(g.name); var r = Q.reconcileUser(id, 'Group change', me()); trained += r.added; });
+      remove.forEach(function (id) { var u = Q.user(id); u.groups = u.groups.filter(function (x) { return x !== g.name; }); var r = Q.reconcileUser(id, 'Group change', me()); closed += r.closed; });
+      if (add.length || remove.length) Q.audit('group.members', 'Group', g.name, 'Members of ' + g.name + ': added ' + (add.map(Q.fullName).join(', ') || 'nobody') + '; removed ' + (remove.map(Q.fullName).join(', ') || 'nobody'), { members: before.map(Q.fullName) }, { members: before.filter(function (u) { return remove.indexOf(u) < 0; }).concat(add).map(Q.fullName) });
+      Q.save();
+      return { added: add.length, removed: remove.length, trained: trained, closed: closed };
+    },
+    // CSV with two columns, Group and Email, one row per person per group. Groups not yet in VeQMS are created;
+    // nobody is removed. Rows naming an Entra ID group or an unknown email are reported, not applied.
+    importCsv: function (text) {
+      if (!Q.can('admin.users')) throw new Error('Only a System Administrator can import groups.');
+      var rows = Q.parseCsv(text);
+      var out = { created: [], added: 0, skipped: [] };
+      rows.forEach(function (r, i) {
+        var gname = String(r[0] || '').trim(), email = String(r[1] || '').trim().toLowerCase();
+        if (!gname && !email) return;
+        if (i === 0 && /^group$/i.test(gname) && /^e-?mail$/i.test(email)) return;
+        var u = Q.S.users.find(function (x) { return x.email.toLowerCase() === email; });
+        if (!u || u.status !== 'Active') { out.skipped.push('Row ' + (i + 1) + ': no active person with the email ' + (email || '(blank)')); return; }
+        var g = Q.S.groups.find(function (x) { return x.name.toLowerCase() === gname.toLowerCase(); });
+        if (g && g.source !== 'VeQMS') { out.skipped.push('Row ' + (i + 1) + ': ' + g.name + ' comes from Entra ID and is managed there'); return; }
+        if (!g) { if (gname.length < 2) { out.skipped.push('Row ' + (i + 1) + ': no group name'); return; } g = { name: gname, desc: '', source: 'VeQMS' }; Q.S.groups.push(g); out.created.push(gname); Q.audit('group.create', 'Group', gname, 'Created the VeQMS group ' + gname + ' (CSV import)', null, { name: gname }); }
+        if (u.groups.indexOf(g.name) >= 0) return;
+        u.groups.push(g.name); Q.reconcileUser(u.id, 'Group change', me()); out.added++;
+        Q.audit('group.members', 'Group', g.name, 'Added ' + u.name + ' to ' + g.name + ' (CSV import)', null, { member: u.name });
+      });
+      Q.save();
+      return out;
     }
   };
 
