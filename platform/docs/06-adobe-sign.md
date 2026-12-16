@@ -53,7 +53,7 @@ Each new kind of sign-off adds its record type to `agreements.record_type` and a
   corrected agreement is a new transaction and links to the one it replaces (`correction_of`).
 - **Completed:** the API stores the signed PDF and Adobe Sign's audit report with SHA-256 hashes, writes one signature
   row per signer (`source = 'adobe'`, agreement ID, hash of the PDF signed), and then: documents become Effective
-  (previous version Superseded, periodic review scheduled, author and reviewers get completed training records, the
+  (previous version Superseded, next periodic review scheduled and the earlier one closed, author and reviewers get completed training records, the
   audience is allocated the new version); CAPAs close (and their source event); deviations close.
 - **Signature meaning.** Authored, Reviewed or Approved is printed next to each signer's signature field and listed in
   the signing order. In Adobe Sign, the Bio-Pharma settings ask each signer for a reason for signing; set the reasons

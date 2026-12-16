@@ -68,7 +68,7 @@ is `e2e/pilot/pilot.spec.ts`.
 
    | Job | Command | When |
    |---|---|---|
-   | Daily | `node apps/api/dist/jobs/reminders.js` | Once a day (training reminders, overdue notices, amendment requests past their target, requests raised for periodic reviews falling due, retention) |
+   | Daily | `node apps/api/dist/jobs/reminders.js` | Once a day (training reminders, overdue notices, amendment requests past their target, requests raised for periodic reviews falling due, closing an earlier version's review left open, retention) |
    | Audit anchors | `node apps/api/dist/jobs/anchor.js` | Every 15 minutes (with files in the database, see [11](11-configuration.md)) |
 
    The SharePoint job isn't needed until SharePoint is connected.

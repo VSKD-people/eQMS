@@ -33,6 +33,14 @@ export type DocumentSummary = {
   owner: Person; currentVersion: string; effectiveVersion: string | null; updatedAt: string;
 };
 
+// GET /reviews-due: open periodic reviews, soonest first.
+export type ReviewDue = {
+  id: string; number: string; dueAt: string; daysLeft: number; status: 'Overdue' | 'Due soon' | 'Upcoming'; reviewer: Person;
+  document: { id: string; number: string; title: string; docType: string; state: string; classification: string };
+  owner: Person; owningGroup: string | null; effectiveVersion: string | null; issuedAt: string | null;
+  amendment: { id: string; number: string; state: string; forReview: boolean } | null;
+};
+
 export type Audience = { groups: string[]; roles: Role[]; users: Person[]; daysToComplete: number; quiz: boolean };
 
 export type Signer = {
@@ -78,13 +86,14 @@ export type DocumentDetail = {
 };
 
 // Amendment requests (GET /amendments, /amendments/:id).
-export type AmendmentState = 'Requested' | 'In progress' | 'Completed' | 'Rejected';
+export type AmendmentState = 'Requested' | 'In progress' | 'Completed' | 'Rejected' | 'Withdrawn';
 export const AMENDMENT_REASONS = ['Periodic review', 'Process change', 'Error or correction', 'Regulatory or audit', 'Other'] as const;
 export type Amendment = {
   id: string; number: string; document: { number: string; title: string }; versionAtRequest: string;
   raisedBy: { id: string | null; name: string }; raisedAt: string; reason: string; description: string; priority: 1 | 2; size: 'Major' | 'Minor';
   targetAt: string; overdue: boolean; state: AmendmentState; decidedBy: Person | null; decidedAt: string | null; decisionNote: string | null;
   taskOwner: Person | null; reviewer: Person | null; newVersion: string | null; versionState: string | null; completedAt: string | null;
+  withdrawnAt: string | null; // withdrawn automatically: the periodic review it was raised for closed (RULE-17)
   can?: { decide: boolean };
 };
 

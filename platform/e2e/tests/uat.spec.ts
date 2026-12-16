@@ -248,9 +248,10 @@ test('8 · Fraser (auditor) verifies the audit chain; any change is refused', as
   }
 });
 
-test('9 · Every report exports as Excel and PDF, stamped and logged', async ({ browser }) => {
+test('9 · Every report exports as Excel and PDF, stamped and logged; the reviews due list', async ({ browser }) => {
   const vic = await signIn(browser, 'victoria');
-  const reports = ['training-matrix', 'training-records', 'document-status?documentNumber=SOP-012', 'approvals-register', 'signing-transactions'];
+  const reports = ['training-matrix', 'training-matrix?show=outstanding', 'training-records', 'document-status?documentNumber=SOP-012', 'reviews-due', 'reviews-due?within=90',
+    'approvals-register', 'signing-transactions'];
   for (const rep of reports) {
     const [name, query] = rep.split('?');
     for (const format of ['pdf', 'xlsx'] as const) {
@@ -263,6 +264,16 @@ test('9 · Every report exports as Excel and PDF, stamped and logged', async ({ 
   }
   await vic.goto('/admin?tab=audit&objectType=Report');
   await expect(vic.locator('main tbody tr', { hasText: 'Exported' })).toHaveCount(reports.length * 2);
+  // Reviews due: reached from the documents register, soonest first, with the review numbers; nothing is due within
+  // 30 days in the demo data.
+  await vic.goto('/documents');
+  await vic.getByRole('link', { name: 'Reviews due' }).click();
+  await expect(vic.getByRole('heading', { name: 'Reviews due' })).toBeVisible();
+  await expect(vic.locator('main tbody tr', { hasText: 'POL-001' })).toContainText('PR-034');
+  await expect(vic.locator('main tbody tr', { hasText: 'VEN-001' })).toContainText('PR-037');
+  await vic.getByLabel('When').selectOption('30');
+  await vic.getByRole('button', { name: 'Show' }).click();
+  await expect(vic.getByText('No reviews due')).toBeVisible();
 });
 
 test('10 · VP-001 is published to the controlled library; an outside edit raises an integrity alert that Victoria resolves', async ({ browser }) => {

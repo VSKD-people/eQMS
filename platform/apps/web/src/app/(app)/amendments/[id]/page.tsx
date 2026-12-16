@@ -15,7 +15,7 @@ export default async function AmendmentPage({ params, searchParams }: Props) {
   // People who can make the change (active, not read-only) and review it.
   const users = a.can?.decide ? ((await loadOrNull<UserRow[]>('/users')) ?? []).filter((u) => u.status === 'active') : [];
   const writers = users.filter((u) => !(u.roles.length === 1 && u.roles[0] === 'auditor'));
-  const steps = a.state === 'Rejected' ? ['Requested', 'Rejected'] : ['Requested', 'In progress', 'Completed'];
+  const steps = a.state === 'Rejected' || a.state === 'Withdrawn' ? ['Requested', a.state] : ['Requested', 'In progress', 'Completed'];
   return (
     <>
       <nav className="breadcrumb" aria-label="Breadcrumb"><a href="/amendments">Amendment requests</a><span>/</span><span>{a.number}</span></nav>
@@ -38,6 +38,11 @@ export default async function AmendmentPage({ params, searchParams }: Props) {
               {a.taskOwner ? <p className="small" style={{ marginBottom: 0 }}>{a.taskOwner.name} makes the change{a.reviewer ? `; ${a.reviewer.name} reviews it` : ''}.
                 {a.newVersion ? <> New version: <a href={`/documents/${encodeURIComponent(a.document.number)}`}>v{a.newVersion}</a> ({a.versionState}).</> : null}</p> : null}
               {a.completedAt ? <p className="small muted" style={{ marginBottom: 0 }}>Completed {fmtUtc(a.completedAt)}: the new version is Effective.</p> : null}
+            </div>) : null}
+          {a.withdrawnAt ? (
+            <div className="card card-pad"><div className="label mb-8">Withdrawn</div>
+              <p style={{ marginTop: 0 }}><b>Withdrawn</b> by the system · {fmtUtc(a.withdrawnAt)}</p>
+              {a.decisionNote ? <p className="small" style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>{a.decisionNote}</p> : null}
             </div>) : null}
           {a.can?.decide ? (
             <form action={decideAmendment.bind(null, a.id)} className="card card-pad stack">

@@ -36,7 +36,8 @@ async function main(): Promise<void> {
       try {
         const r = await withTenant(pool, { tenantId: t.tenant_id, userId: null }, (db) => reminders(db));
         console.log(JSON.stringify({ tenant: t.tenant_id, job: 'training-reminders', ...r }));
-        // Amendment requests past their target are flagged once; periodic reviews due within 30 days raise a request.
+        // An earlier version's review still open is closed (RULE-17 catch-up); amendment requests past their target are
+        // flagged once; periodic reviews due within 30 days raise a request.
         const ar = await withTenant(pool, { tenantId: t.tenant_id, userId: null }, (db) => amendments.housekeeping(db));
         console.log(JSON.stringify({ tenant: t.tenant_id, job: 'amendment-requests', ...ar }));
         // IP address and device records past their retention (settings.client_info_retention_days). The chain covers

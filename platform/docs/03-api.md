@@ -97,6 +97,7 @@ Manager (segregation of duties). Every change is audited with old and new values
 |---|---|---|---|
 | GET | `/documents?state=&type=&q=` | | `DocumentSummary[]` (classification-filtered) |
 | GET | `/document-types` | | `{ type, prefix }[]` |
+| GET | `/reviews-due?within=&type=` | | `ReviewDue[]`: every open periodic review, soonest first (obsolete documents left out, classification-filtered). `within` = days ahead (0 to 3660; overdue reviews always included); `type` = a document type. Each: `{ id, number, dueAt, daysLeft, status: 'Overdue'|'Due soon'|'Upcoming', reviewer, document: { id, number, title, docType, state, classification }, owner, owningGroup, effectiveVersion, issuedAt, amendment: { id, number, state, forReview } | null }`. "Due soon" is within 30 days (`REVIEW_REQUEST_DAYS`), when the daily job raises a request; `amendment` is the request raised for this review (`forReview`), else any open request on the document. A document has one open review, its current version's: when a new version becomes Effective the earlier review closes as Superseded (RULE-17), so it isn't listed |
 | POST | `/documents` | `{ docType, title, classification, ownerId, process, tags?, audience?, owningGroupId? }` | `{ id, number }`; opens a change request for v0.1 |
 | PUT | `/documents/:number/owning-group` | `{ groupId: string | null }` | `{ owningGroup }`. The owner or a Quality Manager; audited |
 | POST | `/documents/:number/amendments` | `{ reason: 'Periodic review'|'Process change'|'Error or correction'|'Regulatory or audit'|'Other', description, priority: 1|2, size: 'Major'|'Minor' }` | `{ id, number }`. Anyone signed in except the auditor. The owner, the owning group and the Quality Managers are told; the owner and Quality Managers get a task to decide |
@@ -142,12 +143,20 @@ decides in VeQMS; the decision is audited but isn't a signature (the finished ve
 
 ```ts
 type Amendment = { id, number, document: { number, title }, versionAtRequest, raisedBy: { id | null, name } /* null: raised by the system */,
-  raisedAt, reason, description, priority: 1|2, size: 'Major'|'Minor', targetAt, overdue, state: 'Requested'|'In progress'|'Completed'|'Rejected',
-  decidedBy, decidedAt, decisionNote, taskOwner, reviewer, newVersion, versionState, completedAt, can: { decide } }
+  raisedAt, reason, description, priority: 1|2, size: 'Major'|'Minor', targetAt, overdue, state: 'Requested'|'In progress'|'Completed'|'Rejected'|'Withdrawn',
+  decidedBy, decidedAt, decisionNote /* for Withdrawn: the reason */, taskOwner, reviewer, newVersion, versionState, completedAt, withdrawnAt, can: { decide } }
 ```
 The request completes when its version becomes Effective. The daily job flags requests past their target once, and
 raises a request (reason Periodic review, priority 2) for each periodic review due within 30 days. Recording the
 periodic review's own outcome is a separate Adobe Sign sign-off, built with the periodic review screens (Phase 2).
+
+When a new version of a document becomes Effective (automation rule RULE-17, decision of 16 December 2026), its next
+periodic review is scheduled (the review period for its type from that day) and any other open review of the document
+closes as Superseded. A request the daily job raised for that review, still waiting for a decision, is withdrawn with
+the reason; its decision tasks close and the owner and Quality Managers are told in the app. A request a person raised
+is never withdrawn. Each step is audited against the document (`review.schedule`, `review.supersede`,
+`amendment.withdraw`) and logged in `automation_runs`. The daily job runs the same closing step for documents left with
+more than one open review (the latest stays open).
 
 ### CAPA and deviation closure (Route 1)
 Phase 1 has the closure path only. The full CAPA and quality event screens are Phase 2.
@@ -197,7 +206,7 @@ Adobe Sign account.
 ### Reports, audit, settings
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/reports/:name.:format` name = `training-matrix` · `training-records` · `document-status` · `approvals-register` · `signing-transactions`; format = `xlsx` · `pdf`; same query filters as the screens | file, stamped "Generated (UTC) … by …", export logged |
+| GET | `/reports/:name.:format` name = `training-matrix` · `training-records` · `document-status` · `reviews-due` · `approvals-register` · `signing-transactions`; format = `xlsx` · `pdf`; same query filters as the screens (`training-matrix`: `group`, `show=outstanding`; `reviews-due`: `within`, `type`) | file, stamped "Generated (UTC) … by …", with a note line where the report has one (the matrix's key and filters), export logged. Matrix cells read like "Complete v3.1, 2026-06-25, author", "Due 2026-12-20" or "Overdue, due 2026-06-22" (UTC dates) |
 | GET | `/audit?objectType=&objectId=&action=&before=&limit=` | `AuditEntry[]` newest first (audit.read; `before` = seq for paging; viewing is itself logged). Object types: Document, CAPA, Quality event, Training record, Training, User, Group, Settings, Report, Audit trail |
 | GET | `/audit/verify` | `{ ok, entries, brokenAt, anchor: { anchored, seq, at, matches, problem } }`. `ok` is false if the chain is broken or doesn't match its latest anchor |
 | GET | `/sharepoint` | `{ mode, runs: last sync per library, alerts: integrity alerts (open first), publishing: versions and their publish status }` (`audit.read`) |

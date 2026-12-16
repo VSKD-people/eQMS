@@ -14,7 +14,8 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
   return (
     <>
       <div className="page-head"><div><h1>Documents</h1><div className="sub">Controlled documents register · {docs.length} shown</div></div>
-        {has(me, 'doc.create') ? <a className="btn btn-primary" href="/documents/new">New document</a> : null}</div>
+        <div className="btn-row"><a className="btn" href="/documents/reviews">Reviews due</a>
+          {has(me, 'doc.create') ? <a className="btn btn-primary" href="/documents/new">New document</a> : null}</div></div>
       <Notice ok={sp.ok} err={sp.err} />
       <form className="toolbar" role="search" method="get">
         <label className="sr-only" htmlFor="q">Search</label>

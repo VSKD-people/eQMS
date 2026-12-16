@@ -387,6 +387,17 @@ test('API flow: Adobe Sign approvals, training records, closures, SharePoint, ad
   await signAll((await sentFor('SOP-018')).id, ['sam', 'priya', 'vic']);
   const arDone = await as('vic', (db, me) => amendments.detail(db, me, ar1.id));
   ok(await docState('SOP-018') === 'Effective' && arDone.state === 'Completed' && arDone.newVersion === '1.2' && arDone.completedAt, 'SOP-018 v1.2 Effective: AR-001 completed');
+  // RULE-17: the v1.1 review (PR-036, seeded) closes as superseded and the next review is scheduled for v1.2.
+  const r18 = await sys((db) => rows<any>(db, `select pr.number, pr.state, pr.closed_at, pr.due_at, s.number as by from app.periodic_reviews pr left join app.periodic_reviews s on s.id = pr.superseded_by
+    where pr.document_id = (select id from app.documents where number = 'SOP-018') order by substring(pr.number from '[0-9]+$')::int`));
+  const run18 = await sys((db) => rows<any>(db, `select detail from app.automation_runs where rule_code = 'RULE-17' and record_id = (select id from app.documents where number = 'SOP-018')`));
+  const au18 = await sys((db) => rows<any>(db, `select action, summary from app.audit_log where object_id = 'SOP-018' and action in ('review.schedule', 'review.supersede') order by seq`));
+  ok(r18.length === 2 && r18[0].number === 'PR-036' && r18[0].state === 'Superseded' && r18[0].closed_at && r18[0].by === r18[1].number && r18[1].state === 'Open'
+    && Math.abs((+new Date(r18[1].due_at) - Date.now()) / 86_400_000 - 365) < 2 && run18.length === 1 && /closed PR-036 as superseded/.test(run18[0].detail)
+    && au18.map((a) => a.action).join() === 'review.schedule,review.supersede',
+    `SOP-018 v1.2 Effective: PR-036 closed as superseded by ${r18[1]?.number}, due in 12 months; RULE-17 run and audit entries recorded`);
+  await fails(sys((db) => db.query(`update app.periodic_reviews set state = 'Open', superseded_by = null, closed_at = null where number = 'PR-036'`)), /is closed/, 'a closed review is final');
+  await fails(sys((db) => db.query(`delete from app.periodic_reviews where number = 'PR-036'`)), /permission denied|cannot be deleted/, 'reviews are never deleted');
   const sop18d = await as('vic', (db, me) => docs.detail(db, me, 'SOP-018', signing.latestFor));
   const months = (a: any, b: any) => Math.round((+new Date(b) - +new Date(a)) / (30.4 * 86_400_000));
   ok(sop18d.firstIssuedAt && +new Date(sop18d.firstIssuedAt) < Date.now() - 80 * 86_400_000 && months(Date.now(), sop18d.nextReviewAt) >= 11, 'the document shows when it was first issued and its next review (12 months for a procedure)');
@@ -431,10 +442,59 @@ test('API flow: Adobe Sign approvals, training records, closures, SharePoint, ad
   const hk1 = await sys((db) => amendments.housekeeping(db));
   const hk2 = await sys((db) => amendments.housekeeping(db));
   ok(hk1.overdue >= 1 && hk2.overdue === 0, `overdue requests flagged once (${hk1.overdue})`);
-  const auto = await sys((db) => rows<any>(db, `select number, raised_by, reason, periodic_review_id from app.amendment_requests a where a.document_id = (select id from app.documents where number = 'SOP-012') and reason = 'Periodic review'`));
+  const auto = await sys((db) => rows<any>(db, `select id, number, raised_by, reason, periodic_review_id from app.amendment_requests a where a.document_id = (select id from app.documents where number = 'SOP-012') and reason = 'Periodic review'`));
   ok(hk1.raisedForReviews >= 1 && hk2.raisedForReviews === 0 && auto.length === 1 && auto[0].raised_by === null && auto[0].periodic_review_id, `periodic review due in 10 days: ${auto[0]?.number} raised by the system, once`);
   await fails(sys((db) => db.query(`update app.amendment_requests set description = 'changed' where id = $1`, [rq3.id])), /cannot change/, 'what a request asks for never changes');
   await fails(sys((db) => db.query(`delete from app.amendment_requests where id = $1`, [rq3.id])), /permission denied|cannot be deleted/, 'requests are never deleted');
+
+  // Reviews due (the KSTARRS report): every open review, soonest first. SOP-012's, now due in 10 days, is "Due soon"
+  // and shows the request the daily job raised for it; a 30-day window leaves the later ones out; the register's
+  // classification rules apply (Daniel, Internal clearance, doesn't see the Confidential VEN-001).
+  const due = await as('vic', (db, me) => docs.reviewsDue(db, me, {}));
+  const sop12rv = due.find((r) => r.document.number === 'SOP-012');
+  ok(due.length >= 5 && due.every((r, i) => i === 0 || due[i - 1]!.dueAt <= r.dueAt) && sop12rv?.status === 'Due soon' && sop12rv.amendment?.number === auto[0].number && sop12rv.amendment.forReview === true,
+    `reviews due: ${due.length} open reviews, soonest first; SOP-012 due soon, covered by ${sop12rv?.amendment?.number}`);
+  // SOP-018 v1.2 became Effective above: only its new review is listed (PR-036, for v1.1, closed as superseded).
+  const s18 = due.filter((r) => r.document.number === 'SOP-018');
+  ok(s18.length === 1 && s18[0]!.number === r18[1].number && !due.some((r) => r.number === 'PR-036'), `SOP-018: only ${s18[0]?.number}, the current version's review, is listed`);
+  const due30 = await as('vic', (db, me) => docs.reviewsDue(db, me, { within: 30 }));
+  ok(due30.length >= 1 && due30.length < due.length && due30.every((r) => r.daysLeft <= 30), `within 30 days: ${due30.length} of ${due.length}`);
+  const duePol = await as('vic', (db, me) => docs.reviewsDue(db, me, { type: 'Policy' }));
+  ok(duePol.length >= 1 && duePol.every((r) => r.document.docType === 'Policy'), `filtered by type: ${duePol.length} policies`);
+  const dueDan = await as('daniel', (db, me) => docs.reviewsDue(db, me, {}));
+  ok(due.some((r) => r.document.number === 'VEN-001') && !dueDan.some((r) => r.document.number === 'VEN-001'), 'a Confidential document’s review is hidden from someone without the clearance');
+
+  // A new version Effective before anyone decides on the review's request: SOP-012's review (PR-035) closes and the
+  // request the daily job raised for it is withdrawn with the reason, its decision tasks closed. A person's request is
+  // never withdrawn, by the API or directly in the database.
+  await as('sam', (db, me) => docs.newVersion(db, me, 'SOP-012', 'minor', 'Retention table updated for the new backup server'));
+  await submitDoc('sam', 'SOP-012', [ids.priya!], [ids.vic!]);
+  await as('priya', (db, me) => docs.review(db, me, 'SOP-012'));
+  await approve('vic', 'SOP-012', { retrain: false, reason: 'Table values only; the steps people follow are unchanged.' });
+  await signAll((await sentFor('SOP-012')).id, ['sam', 'priya', 'vic']);
+  const ar12 = await as('vic', (db, me) => amendments.detail(db, me, auto[0].id));
+  const pr12 = await sys((db) => rows<any>(db, `select number, state from app.periodic_reviews where document_id = (select id from app.documents where number = 'SOP-012') order by substring(number from '[0-9]+$')::int`));
+  const t12 = await sys((db) => rows<any>(db, `select status from app.tasks where kind = 'amendment-decide' and ref = $1`, [auto[0].id]));
+  ok(await docState('SOP-012') === 'Effective' && ar12.state === 'Withdrawn' && ar12.withdrawnAt && !ar12.decidedBy && !ar12.can.decide
+    && /^Withdrawn automatically: PR-035 was closed because SOP-012 v[0-9.]+ is Effective; PR-[0-9]+ is the next review\.$/.test(ar12.decisionNote ?? '')
+    && pr12.filter((r) => r.state === 'Open').length === 1 && pr12.some((r) => r.number === 'PR-035' && r.state === 'Superseded') && t12.length > 0 && t12.every((t) => t.status === 'done'),
+    `SOP-012 new version Effective first: PR-035 closed, ${auto[0].number} withdrawn with the reason, its ${t12.length} decision tasks closed`);
+  await fails(sys((db) => db.query(`update app.amendment_requests set state = 'Requested', withdrawn_at = null where id = $1`, [auto[0].id])), /is closed|amendment_requests_withdrawn/, 'a withdrawn request is final');
+  await fails(sys((db) => db.query(`update app.amendment_requests set state = 'Withdrawn', withdrawn_at = now(), decision_note = 'Tidying up' where id = $1`, [rq3.id])), /amendment_requests_withdrawn/, 'a request a person raised can’t be withdrawn, only decided');
+  const wReg = await as('vic', (db, me) => amendments.list(db, me, { state: 'Rejected,Withdrawn' }));
+  ok(wReg.some((a: any) => a.number === auto[0].number && a.state === 'Withdrawn') && wReg.some((a: any) => a.state === 'Rejected'), 'the register lists withdrawn requests with the rejected ones');
+
+  // Daily catch-up: a document left with two open reviews (a new version made Effective before RULE-17) keeps only the
+  // latest; the earlier one closes as superseded. Daniel's request on POL-001 is untouched.
+  await sys((db) => db.query(`insert into app.periodic_reviews (tenant_id, number, document_id, reviewer_id, due_at)
+    select app.current_tenant(), app.next_number('PR'), d.id, d.owner_id, now() + interval '400 days' from app.documents d where d.number = 'POL-001'`));
+  const hk3 = await sys((db) => amendments.housekeeping(db));
+  const pol = await sys((db) => rows<any>(db, `select pr.number, pr.state, s.number as by from app.periodic_reviews pr left join app.periodic_reviews s on s.id = pr.superseded_by
+    where pr.document_id = (select id from app.documents where number = 'POL-001') order by substring(pr.number from '[0-9]+$')::int`));
+  const rq3x = await as('vic', (db, me) => amendments.detail(db, me, rq3.id));
+  const hk4 = await sys((db) => amendments.housekeeping(db));
+  ok(hk3.supersededReviews === 1 && hk4.supersededReviews === 0 && pol.length === 2 && pol[0].number === 'PR-034' && pol[0].state === 'Superseded' && pol[0].by === pol[1].number && pol[1].state === 'Open'
+    && rq3x.state === 'Requested', `daily catch-up: PR-034 closed as superseded by ${pol[1]?.number}, once; ${rq3.number} (raised by a person) still waiting for a decision`);
 
   console.log('Admin, email, register, audit');
   await as('hannah', async (db) => admin.setStatus(db, (await people(db, [ids.jake!]))[0]!, 'left', 'Left the company'));
@@ -450,7 +510,7 @@ test('API flow: Adobe Sign approvals, training records, closures, SharePoint, ad
   const log = await as('vic', (db) => signing.list(db, { record: 'POL-004' }));
   ok(log.length === 2 && log.map((e: any) => e.status).sort().join() === 'cancelled,declined', 'transactions log for POL-004: the cancelled seeded agreement and the declined correction');
   const a1 = await as('vic', (db) => signing.allowance(db));
-  ok(a1.used === base + 9, `allowance used: ${a1.used} (${base} seeded + 9 transactions in this run)`);
+  ok(a1.used === base + 10, `allowance used: ${a1.used} (${base} seeded + 10 transactions in this run)`);
   await sys((db) => db.query('update app.settings set signing_allowance = $1 where tenant_id = app.current_tenant()', [a1.used]));
   await submitDoc('sam', 'POL-004', [], [ids.vic!]);
   await fails(approve('vic', 'POL-004'), /Adobe Sign transactions is used up/, 'last approval refused when the allowance of transactions is used up');

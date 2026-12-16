@@ -41,6 +41,10 @@ export const DOC_TYPES = [
   { type: 'Quality manual', prefix: 'QM' }
 ] as const;
 
+// A periodic review this close to its due date raises an amendment request by itself (the daily job), and the
+// due-for-review list marks it "Due soon".
+export const REVIEW_REQUEST_DAYS = 30;
+
 export type Meaning = 'Authored' | 'Reviewed' | 'Approved';
 export type AgreementStatus = 'sent' | 'completed' | 'declined' | 'cancelled';
 export type SignerStatus = 'waiting' | 'sent' | 'signed' | 'declined' | 'cancelled';

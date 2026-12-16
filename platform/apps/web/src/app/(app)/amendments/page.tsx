@@ -5,7 +5,7 @@ import { Chip, Empty, Notice, Tabs } from '@/components/ui';
 
 export const metadata = { title: 'Amendment requests' };
 
-const VIEWS: [string, string, string][] = [['open', 'Open', 'Requested,In progress'], ['completed', 'Completed', 'Completed'], ['rejected', 'Rejected', 'Rejected'], ['all', 'All', '']];
+const VIEWS: [string, string, string][] = [['open', 'Open', 'Requested,In progress'], ['completed', 'Completed', 'Completed'], ['rejected', 'Rejected or withdrawn', 'Rejected,Withdrawn'], ['all', 'All', '']];
 
 export default async function AmendmentsPage({ searchParams }: { searchParams: Promise<{ tab?: string; document?: string; ok?: string; err?: string }> }) {
   const sp = await searchParams;
@@ -36,7 +36,7 @@ export default async function AmendmentsPage({ searchParams }: { searchParams: P
             </tr>
           ))}</tbody></table></div>
       ) : <Empty title="No requests here" text="Raise a request from the document it’s about: Documents, open the document, then Request an amendment." />}
-      <p className="small muted mt-16">Priority 1 requests have a short target and priority 2 a longer one (set in Administration, Settings). A periodic review that falls due raises a request by itself.</p>
+      <p className="small muted mt-16">Priority 1 requests have a short target and priority 2 a longer one (set in Administration, Settings). A periodic review that falls due raises a request by itself; see <a href="/documents/reviews">Reviews due</a>. If a new version becomes Effective before anyone decides on that request, the review closes and the request is withdrawn.</p>
     </>
   );
 }
