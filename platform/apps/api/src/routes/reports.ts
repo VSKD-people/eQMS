@@ -57,10 +57,9 @@ const REPORTS: Record<string, { title: string; note?: (q: Q) => string; build: (
       `"Due soon": within ${REVIEW_REQUEST_DAYS} days, when the daily job raises an amendment request for the review if none is open.`].filter(Boolean).join(' '),
     async build(db, me, q) {
       const list = await docs.reviewsDue(db, me, { within: q.within, type: q.type });
-      return [['Review', 'Document', 'Title', 'Type', 'Owner', 'Owning group', 'Effective version', 'Issued (UTC)', 'Review due (UTC)', 'Days left', 'Status', 'Amendment request', 'Note'],
+      return [['Review', 'Document', 'Title', 'Type', 'Owner', 'Owning group', 'Effective version', 'Issued (UTC)', 'Review due (UTC)', 'Days left', 'Status', 'Amendment request'],
         ...list.map((r) => [r.number, r.document.number, r.document.title, r.document.docType, r.owner.name, r.owningGroup ?? '', r.effectiveVersion ?? '',
-          r.issuedAt ? r.issuedAt.slice(0, 10) : '', r.dueAt.slice(0, 10), r.daysLeft, r.status, r.amendment ? `${r.amendment.number} (${r.amendment.state})` : '',
-          r.laterReview ? `Set for an earlier version; ${r.laterReview} is the current version's review` : ''])];
+          r.issuedAt ? r.issuedAt.slice(0, 10) : '', r.dueAt.slice(0, 10), r.daysLeft, r.status, r.amendment ? `${r.amendment.number} (${r.amendment.state})` : ''])];
     }
   },
   'approvals-register': {

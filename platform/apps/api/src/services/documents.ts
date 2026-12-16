@@ -11,9 +11,9 @@ import { checkPlan, documentPlan, renderDocumentPdf, signerLines } from './plans
 import { wordPdfWithSignatures } from './pdf.ts';
 import { badRequest, conflict, forbidden, logged, notFound } from '../lib/http.ts';
 import { canSee, people, ref, type Person } from '../lib/people.ts';
-import { addTask, audit, closeTasks, notify, dueIn } from '../lib/work.ts';
+import { addTask, audit, automationRan, closeTasks, notify, dueIn } from '../lib/work.ts';
 import { allocateDocument, audienceOf, setAudience } from './training.ts';
-import { completeFor as completeAmendmentFor } from './amendments.ts';
+import { completeFor as completeAmendmentFor, withdrawForReview } from './amendments.ts';
 
 export type Block = { t: 'h' | 'p'; x: string };
 export const sha256 = (v: unknown) => createHash('sha256').update(typeof v === 'string' ? v : JSON.stringify(v)).digest('hex');
@@ -110,12 +110,9 @@ export async function list(db: Db, me: Person, f: { state?: string; type?: strin
 export async function reviewsDue(db: Db, me: Person, f: { within?: number; type?: string }) {
   const list = await rows<{ id: string; number: string; due_at: Date; reviewer_id: string; reviewer_name: string; document_id: string; document_number: string; title: string;
     doc_type: string; document_state: string; classification: string; owner_id: string; owner_name: string; group_name: string | null; effective_version: string | null;
-    issued_at: Date | null; amendment: { id: string; number: string; state: string; forReview: boolean } | null; later_review: string | null; involved: boolean }>(db, `
+    issued_at: Date | null; amendment: { id: string; number: string; state: string; forReview: boolean } | null; involved: boolean }>(db, `
     select pr.id, pr.number, pr.due_at, pr.reviewer_id, ru.name as reviewer_name, d.id as document_id, d.number as document_number, d.title, d.doc_type,
       d.state as document_state, d.classification, d.owner_id, ou.name as owner_name, g.name as group_name, ev.version as effective_version, ev.approved_at as issued_at,
-      -- A review of an earlier version stays open when a new version becomes Effective (its outcome is signed with the
-      -- review screens); the new version's review is the one due later.
-      (select r2.number from app.periodic_reviews r2 where r2.document_id = pr.document_id and r2.state = 'Open' and r2.due_at > pr.due_at order by r2.due_at desc limit 1) as later_review,
       (select json_build_object('id', a.id, 'number', a.number, 'state', a.state, 'forReview', a.periodic_review_id is not distinct from pr.id) from app.amendment_requests a
         where a.document_id = d.id and (a.periodic_review_id = pr.id or a.state in ('Requested', 'In progress'))
         order by (a.periodic_review_id is not distinct from pr.id) desc, a.raised_at desc limit 1) as amendment,
@@ -140,7 +137,7 @@ export async function reviewsDue(db: Db, me: Person, f: { within?: number; type?
       reviewer: { id: r.reviewer_id, name: r.reviewer_name },
       document: { id: r.document_id, number: r.document_number, title: r.title, docType: r.doc_type, state: r.document_state, classification: r.classification },
       owner: { id: r.owner_id, name: r.owner_name }, owningGroup: r.group_name, effectiveVersion: r.effective_version,
-      issuedAt: r.issued_at ? new Date(r.issued_at).toISOString() : null, amendment: r.amendment, laterReview: r.later_review
+      issuedAt: r.issued_at ? new Date(r.issued_at).toISOString() : null, amendment: r.amendment
     };
   });
 }
@@ -409,12 +406,51 @@ export async function makeEffective(db: Db, documentId: string, versionId: strin
     if (cr) await audit(db, 'state', 'Change request', cr.number, `${cr.number} closed: ${d.number} v${v.version} is Effective`, { state: 'In execution' }, { state: 'Closed' });
   }
   await completeAmendmentFor(db, versionId);
-  // The next periodic review: the period set for the document type (work instructions 24 months by default), else the
-  // default period. An open review of an earlier version stays open: its outcome is signed with the review screens.
+  // RULE-17 (decision of 16 December 2026): the next periodic review, for this version, after the period set for the
+  // document type (work instructions 24 months by default), else the default period. A review still open belongs to an
+  // earlier version: it closes as superseded by this one.
   const s = await one<{ review_months: Record<string, number>; default_review_months: number }>(db, 'select review_months, default_review_months from app.settings where tenant_id = app.current_tenant()');
   const months = s.review_months?.[d.doc_type] ?? s.default_review_months ?? d.periodic_months;
   const next = new Date(Date.now() + Math.round(months * 30.4) * 86_400_000);
   await db.query('update app.documents set periodic_months = $2 where id = $1', [documentId, months]);
-  await db.query(`insert into app.periodic_reviews (tenant_id, number, document_id, reviewer_id, due_at) values (app.current_tenant(), app.next_number('PR'), $1, $2, $3)`, [documentId, d.owner_id, next]);
+  const nr = await one<{ id: string; number: string; due_at: Date }>(db, `insert into app.periodic_reviews (tenant_id, number, document_id, reviewer_id, due_at)
+    values (app.current_tenant(), app.next_number('PR'), $1, $2, $3) returning id, number, due_at`, [documentId, d.owner_id, next]);
+  await audit(db, 'review.schedule', 'Document', d.number, `${nr.number} scheduled: periodic review of ${d.number} v${v.version} due ${day(nr.due_at)} (${months} months)`, null,
+    { review: nr.number, version: v.version, dueAt: day(nr.due_at) });
+  const closed = await supersedeReviews(db, d, nr, `${d.number} v${v.version} is Effective`);
+  await automationRan(db, 'RULE-17', 'document', documentId, 'Done', `Scheduled ${nr.number} for v${v.version}, due ${day(nr.due_at)}${closed.length ? `; closed ${closed.join(', ')} as superseded` : ''}`);
   return allocateDocument(db, documentId, 'New version effective', null);
+}
+
+const day = (x: Date | string) => new Date(x).toISOString().slice(0, 10);
+
+// RULE-17: a document has one open periodic review, its current version's (`keep`). Any other open review closes as
+// superseded by it, and a request the daily job raised for that review, still waiting for a decision, is withdrawn.
+async function supersedeReviews(db: Db, d: { id: string; number: string }, keep: { id: string; number: string }, why: string): Promise<string[]> {
+  const old = await rows<{ id: string; number: string; due_at: Date }>(db, `update app.periodic_reviews set state = 'Superseded', closed_at = now(), superseded_by = $2
+    where document_id = $1 and state = 'Open' and id <> $2 returning id, number, due_at`, [d.id, keep.id]);
+  for (const r of old) {
+    await audit(db, 'review.supersede', 'Document', d.number, `${r.number} (due ${day(r.due_at)}) closed as superseded: ${why}; ${keep.number} is the next review`,
+      { review: r.number, state: 'Open' }, { review: r.number, state: 'Superseded', supersededBy: keep.number });
+    await withdrawForReview(db, d, r, `${r.number} was closed because ${why}; ${keep.number} is the next review.`);
+  }
+  return old.map((r) => r.number);
+}
+
+// The daily job's catch-up for documents given a new Effective version before RULE-17, which left the earlier
+// version's review open: the latest review (highest number) stays open and the others close as superseded by it.
+export async function closeEarlierReviews(db: Db): Promise<number> {
+  const dup = await rows<{ id: string; number: string; keep_id: string; keep_number: string }>(db, `
+    select d.id, d.number, k.id as keep_id, k.number as keep_number from app.documents d
+      join lateral (select pr.id, pr.number from app.periodic_reviews pr where pr.document_id = d.id and pr.state = 'Open'
+        order by substring(pr.number from '[0-9]+$')::int desc limit 1) k on true
+    where (select count(*) from app.periodic_reviews pr where pr.document_id = d.id and pr.state = 'Open') > 1
+    order by d.number`);
+  let n = 0;
+  for (const x of dup) {
+    const closed = await supersedeReviews(db, x, { id: x.keep_id, number: x.keep_number }, `a later version of ${x.number} is Effective`);
+    await automationRan(db, 'RULE-17', 'document', x.id, 'Done', `Catch-up: closed ${closed.join(', ')} as superseded by ${x.keep_number}`);
+    n += closed.length;
+  }
+  return n;
 }

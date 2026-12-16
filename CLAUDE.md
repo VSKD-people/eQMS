@@ -199,7 +199,9 @@ the documentation set is `platform/docs/01` to `12`. The prototype stays the ref
   Register at `/amendments`; the daily job flags overdue requests and raises one for each periodic review due within
   30 days (`REVIEW_REQUEST_DAYS`). Documents → Reviews due (`/documents/reviews`, `GET /reviews-due`) lists open
   periodic reviews soonest first with the request covering each; the training matrix's Excel and PDF exports carry the
-  due and completion dates and the author and reviewer markers. Documents have an owning group; Administration has a
+  due and completion dates and the author and reviewer markers. One periodic review is open per document: when a new
+  version is Effective its review is scheduled and the earlier one closes as Superseded; an undecided request the daily
+  job raised for it is withdrawn (RULE-17, 16 December 2026, migration 011). Documents have an owning group; Administration has a
   Groups tab (members, CSV import, Entra groups read-only). Settings hold the targets (priority 1: 5 days, priority 2:
   30 days) and review periods (work instructions 24 months, everything else 12), all placeholders to confirm. The
   prototype (`veqms/`) doesn't have these yet.

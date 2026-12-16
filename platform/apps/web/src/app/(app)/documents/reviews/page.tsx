@@ -53,8 +53,7 @@ export default async function ReviewsDuePage({ searchParams }: { searchParams: P
               <td className="small">{r.owner.name}{r.owningGroup ? <div className="muted">{r.owningGroup}</div> : null}</td>
               <td className="small">{r.effectiveVersion ? `v${r.effectiveVersion}` : '—'}{r.issuedAt ? <div className="muted">issued {fmtDate(r.issuedAt)}</div> : null}</td>
               <td>{fmtDate(r.dueAt)}<div><Chip text={daysText(r.daysLeft)} cls={r.status === 'Overdue' ? 'chip-overdue' : r.status === 'Due soon' ? 'chip-due' : 'chip-outline'} /></div>
-                <div className="small muted">{r.number}</div>
-                {r.laterReview ? <div className="small muted">Set for an earlier version; {r.laterReview} is the current version’s review</div> : null}</td>
+                <div className="small muted">{r.number}</div></td>
               <td>{r.amendment ? <><a href={`/amendments/${r.amendment.id}`}><b>{r.amendment.number}</b></a> <Chip text={r.amendment.state} />
                   {!r.amendment.forReview ? <div className="small muted">Open request on this document</div> : null}</>
                 : <span className="small muted">None yet{r.status !== 'Upcoming' ? '' : `: one is raised ${REVIEW_REQUEST_DAYS} days before`} · <a href={`/documents/${encodeURIComponent(r.document.number)}#request-amendment`}>Request one</a></span>}</td>

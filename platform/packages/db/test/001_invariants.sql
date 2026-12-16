@@ -267,7 +267,30 @@ do $$ declare a uuid; begin
   perform pg_temp.expect_error(format($q$delete from app.amendment_requests where id = %L$q$, a), 'permission denied|cannot be deleted');
 end $$;
 
-\echo '13. Audit chain still verifies after all the tests (except the deliberate tamper, entry 5)'
+\echo '13. Periodic reviews: a superseded review names the open one replacing it, a closed review is final, never deleted; only a request raised for a review is withdrawn, with the reason'
+do $$ declare r1 uuid; r2 uuid; a uuid; b uuid; begin
+  select id into r1 from app.periodic_reviews where number = 'PR-034';
+  insert into app.periodic_reviews (tenant_id, number, document_id, reviewer_id, due_at)
+    select app.current_tenant(), 'PR-T01', document_id, reviewer_id, due_at + interval '1 year' from app.periodic_reviews where id = r1 returning id into r2;
+  insert into app.amendment_requests (tenant_id, number, document_id, version_at_request, raised_by, reason, description, priority, size, target_at, periodic_review_id)
+    values (app.current_tenant(), 'AR-T02', pg_temp.k('POL-001'), '2.0', null, 'Periodic review', 'Periodic review due: check it is still fit for purpose', 2, 'Minor', now() + interval '30 days', r1) returning id into a;
+  perform pg_temp.expect_error(format($q$update app.periodic_reviews set state = 'Superseded' where id = %L$q$, r1), 'periodic_reviews_superseded');
+  perform pg_temp.expect_error(format($q$update app.periodic_reviews set state = 'Superseded', closed_at = now(), superseded_by = %L where id = %L$q$, r1, r1), 'periodic_reviews_superseded');
+  update app.periodic_reviews set state = 'Superseded', closed_at = now(), superseded_by = r2 where id = r1;
+  perform pg_temp.expect_error(format($q$update app.periodic_reviews set due_at = now() where id = %L$q$, r1), 'is closed');
+  perform pg_temp.expect_error(format($q$update app.periodic_reviews set state = 'Open', closed_at = null, superseded_by = null where id = %L$q$, r1), 'is closed');
+  perform pg_temp.expect_error(format($q$update app.periodic_reviews set document_id = %L where id = %L$q$, pg_temp.k('SOP-012'), r2), 'cannot change its number or document');
+  perform pg_temp.expect_error(format($q$delete from app.periodic_reviews where id = %L$q$, r2), 'permission denied|cannot be deleted');
+  perform pg_temp.expect_error(format($q$update app.amendment_requests set state = 'Withdrawn', withdrawn_at = now() where id = %L$q$, a), 'amendment_requests_withdrawn');
+  perform pg_temp.expect_error(format($q$update app.amendment_requests set periodic_review_id = %L where id = %L$q$, r2, a), 'cannot change');
+  update app.amendment_requests set state = 'Withdrawn', withdrawn_at = now(), decision_note = 'Withdrawn automatically: PR-034 was closed' where id = a;
+  perform pg_temp.expect_error(format($q$update app.amendment_requests set state = 'Requested', withdrawn_at = null where id = %L$q$, a), 'is closed');
+  insert into app.amendment_requests (tenant_id, number, document_id, version_at_request, raised_by, reason, description, priority, size, target_at)
+    values (app.current_tenant(), 'AR-T03', pg_temp.k('POL-001'), '2.0', pg_temp.k('daniel'), 'Other', 'Add the new supplier clause', 2, 'Minor', now() + interval '30 days') returning id into b;
+  perform pg_temp.expect_error(format($q$update app.amendment_requests set state = 'Withdrawn', withdrawn_at = now(), decision_note = 'Tidying up' where id = %L$q$, b), 'amendment_requests_withdrawn');
+end $$;
+
+\echo '14. Audit chain still verifies after all the tests (except the deliberate tamper, entry 5)'
 do $$ declare r record; begin select * into r from app.verify_audit_chain(); assert r.broken_at = 5, 'unexpected chain state'; end $$;
 reset role;
 \echo 'All database invariants hold.'

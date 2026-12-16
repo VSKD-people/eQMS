@@ -25,8 +25,10 @@ and flows; the specs are in `../specs/`.
 - Amendment requests before anyone drafts: anyone can ask for a change to a document (reason, priority 1 or 2, major
   or minor); the owner or a Quality Manager approves it in VeQMS, naming who makes the change and who reviews it, or
   rejects it with a note; an approved request starts the new version and completes when it is Effective. A register
-  of open, completed and rejected requests; requests raised by themselves for periodic reviews falling due, and a
-  Reviews due list (Documents, Reviews due) with the request that covers each review, exported to Excel or PDF.
+  of open, completed, rejected and withdrawn requests; requests raised by themselves for periodic reviews falling due,
+  and a Reviews due list (Documents, Reviews due) with the request that covers each review, exported to Excel or PDF.
+  A new Effective version closes the earlier version's review and schedules the next one; an undecided request raised
+  for the closed review is withdrawn.
 - CAPA and deviation closure through Adobe Sign. Every signature goes through Adobe Sign except read-and-understood
   training; change requests and the other sign-offs follow in later phases.
 - Read-and-understood training in the app: audiences per document, allocation, confirmation with optional quiz,
