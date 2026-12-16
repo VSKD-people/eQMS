@@ -331,7 +331,7 @@
       if (r.reviewer !== u.id) return 'Only ' + Q.fullName(r.reviewer) + ' can sign this review.';
       return null;
     },
-    lines: function (r) { var d = Q.S.docs[r.doc], v = Q.effVer(d) || Q.curVer(d); return [['Document', r.doc + ' ' + d.title], ['Version reviewed', 'v' + v.v], ['Outcome', 'No update needed'], ['Reviewer', Q.fullName(r.reviewer)], ['Due', Q.fmtDate(r.due)], ['Next review', 'Every ' + (d.periodic ? d.periodic.months : 12) + ' months from completion']]; },
+    lines: function (r) { var d = Q.S.docs[r.doc], v = Q.effVer(d) || Q.curVer(d); return [['Document', r.doc + ' ' + d.title], ['Version reviewed', 'v' + v.v], ['Outcome', 'No update needed'], ['Reviewer', Q.fullName(r.reviewer)], ['Due', Q.fmtDate(r.due)], ['Next review', 'Every ' + Q.reviewMonths(d) + ' months from completion']]; },
     onSent: function (r, ag) { r.agreement = ag.id; r.returned = null; Q.closeTasks(function (t) { return t.record === r.id && t.kind === 'periodic'; }); },
     onComplete: function (r, ag) { Q.wf.review.noUpdate(r, ag); },
     onReturn: function (r, ag, back) { r.agreement = null; r.returned = back; giveTask('periodic', r.id, r.reviewer, back.why); }

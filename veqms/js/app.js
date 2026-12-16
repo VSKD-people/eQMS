@@ -6,7 +6,10 @@
   Q.route('/tasks', V.tasks);
   Q.route('/task/:id', V.task);
   Q.route('/documents', V.documents);
+  Q.route('/documents/reviews', V.reviewsDue);
   Q.route('/documents/:id', V.document);
+  Q.route('/amendments', V.amendments);
+  Q.route('/amendments/:id', V.amendment);
   Q.route('/training', V.training);
   Q.route('/changes', V.changes);
   Q.route('/changes/:id', V.change);
@@ -33,6 +36,7 @@
   window.addEventListener('resize', Q.debounce(function () { Q.renderShell(); }, 150));
 
   Q.load();
+  Q.dailyCatchUp(); // opened on a later day than the last daily job: run it once, as the 06:00 job would have
   Q.render({ noFocus: true });
   if (!Q.S.seen.tour) setTimeout(function () { Q.tour.open(0); }, 300);
 })(window.Q);

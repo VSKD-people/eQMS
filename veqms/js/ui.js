@@ -66,6 +66,7 @@
   var NAV = [
     { id: 'today', label: 'Today', icon: 'home', href: '#/today' },
     { id: 'documents', label: 'Documents', icon: 'doc', href: '#/documents' },
+    { id: 'amendments', label: 'Amendment requests', icon: 'edit', href: '#/amendments' },
     { id: 'training', label: 'Training', icon: 'training', href: '#/training' },
     { id: 'changes', label: 'Change requests', icon: 'change', href: '#/changes' },
     { id: 'reviews', label: 'Periodic reviews', icon: 'review', href: '#/reviews' },
@@ -351,6 +352,7 @@
       ].filter(function (c) { return Q.can(c.perm); });
       var pages = [
         { g: 'Go to', label: 'Today', icon: 'home', href: '#/today' }, { g: 'Go to', label: 'Documents', icon: 'doc', href: '#/documents' },
+        { g: 'Go to', label: 'Amendment requests', icon: 'edit', href: '#/amendments' }, { g: 'Go to', label: 'Reviews due', icon: 'review', href: '#/documents/reviews' },
         { g: 'Go to', label: 'My training', icon: 'training', href: '#/training' }, { g: 'Go to', label: 'Change requests', icon: 'change', href: '#/changes' },
         { g: 'Go to', label: 'Periodic reviews', icon: 'review', href: '#/reviews' }, { g: 'Go to', label: 'Quality events and CAPA', icon: 'quality', href: '#/quality' },
         { g: 'Go to', label: 'Analytics', icon: 'chart', href: '#/analytics', perm: 'analytics' }, { g: 'Go to', label: 'Audit trail', icon: 'log', href: '#/admin/audit', perm: 'admin.audit' },
@@ -429,6 +431,7 @@
     'Effective': 'chip-done', 'Closed': 'chip-done', 'Done': 'chip-done', 'Reviewed': 'chip-done', 'Signed': 'chip-done', 'Completed': 'chip-done', 'Active': 'chip-done', 'Approved': 'chip-done',
     'In review': 'chip-turn', 'In approval': 'chip-turn', 'Review': 'chip-turn', 'Approval': 'chip-turn', 'Your turn': 'chip-turn', 'Signing': 'chip-turn', 'To approve': 'chip-turn', 'Pending approval': 'chip-turn',
     'Pending training': 'chip-due', 'Effectiveness check': 'chip-due', 'Execution': 'chip-due', 'In execution': 'chip-due', 'Assessment': 'chip-due', 'In progress': 'chip-due', 'CAPA raised': 'chip-due', 'Escalated': 'chip-due', 'Due soon': 'chip-due',
+    'Requested': 'chip-turn', 'Rejected': 'chip-outline',
     'Overdue': 'chip-overdue', 'Failed': 'chip-overdue', 'Revoked': 'chip-overdue', 'High': 'chip-overdue',
     'Superseded': 'chip-outline', 'Obsolete': 'chip-outline', 'Withdrawn': 'chip-outline', 'Corrected': 'chip-outline', 'Correction': 'chip-outline', 'Assigned': 'chip-turn', 'Complete': 'chip-done', 'Out for signature': 'chip-turn', 'Declined': 'chip-overdue', 'Voided': 'chip-outline', 'Sent': 'chip-turn', 'Left': 'chip-outline', 'Off': 'chip-outline', 'Not started': 'chip-outline', 'Waiting': 'chip-outline', 'Upcoming': 'chip-outline', 'Scheduled': 'chip-outline'
   };

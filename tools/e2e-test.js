@@ -3,13 +3,16 @@
   review, approval in VeQMS with the retraining choice, automatic send to Adobe Sign, signing in order, Effective,
   publishing to SharePoint), returns and declines, other sign-offs through Adobe Sign (closures, change requests,
   action sign-offs, CAPA plans, periodic reviews), actions done in the app without a signature, read-and-understood
-  training (open the PDF before confirming) and SharePoint integrity alerts, driven through the UI as each persona.
+  training (open the PDF before confirming), SharePoint integrity alerts, and the changes from 1 December 2026
+  (amendment requests, closing the earlier periodic review on Effective (RULE-17), the daily job, owning groups, VeQMS
+  groups and the CSV import, the review period settings, and the training matrix with dates, markers and the
+  "Outstanding only" choice), driven through the UI as each persona.
   Needs Node.js and Playwright with Chromium.
     1. Serve the app:  python3 -m http.server 4173 --bind 127.0.0.1 --directory veqms
     2. Run:            node tools/e2e-test.js [output-folder] [app-url]
   It starts from fresh demo data, writes the exported Excel files and e2e-results.json to the output folder
   (default: the system temp folder), and prints PASS or FAIL for each check.
-  Last run on this build: 110 of 110 passed.
+  Last run on this build: 132 of 132 passed.
 */
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -79,6 +82,15 @@ function ok(name, pass, detail) { results.push({ name, pass: !!pass, detail: det
   ok('A9 RULE-15 ran on completion', s.rule15);
   ok('A10 the change request opened with v2.0 (CR-017) closed when it became Effective', s.cr === 'CR-017:Closed' && s.crAudit, JSON.stringify(s));
   ok('A11 v2.0 published to the controlled SharePoint library; the v1.0 file stays, marked Superseded', s.pub2 === 'published:true' && s.pub1 === 'superseded:Superseded' && s.pubAudit, JSON.stringify(s));
+  s = await E(() => {
+    const old = Q.S.reviews['PR-042'], nw = old && Q.S.reviews[old.supersededBy], a = Q.S.amendments['AR-007'];
+    const months = nw ? Math.round((new Date(nw.due) - new Date()) / (86400000 * 30.44)) : null;
+    return { old: old.state, closed: !!old.closedAt, nw: nw && [nw.state, nw.doc, nw.ver, nw.reviewer].join(':'), months, ar: a.state, why: a.decisionNote,
+      task: Q.S.tasks.some(t => t.kind === 'amendment-decide' && t.ref === 'AR-007' && t.status === 'open'),
+      open: Object.values(Q.S.reviews).filter(r => r.doc === 'POL-004' && r.state === 'Open').length,
+      run: Q.S.runs.some(r => r.rule === 'RULE-17' && r.record === 'POL-004'), audit: Q.S.audit.some(e => e.action === 'review.supersede' && e.objectId === 'PR-042') && Q.S.audit.some(e => e.action === 'amendment.withdraw' && /AR-007/.test(e.summary)) };
+  });
+  ok('A12 RULE-17: PR-042 closes as superseded, the next review is scheduled 12 months out for v2.0, and AR-007 (raised for PR-042, undecided) is withdrawn', s.old === 'Superseded' && s.closed && s.nw === 'Open:POL-004:2.0:u-sam' && s.months === 12 && s.ar === 'Withdrawn' && /Withdrawn automatically/.test(s.why) && !s.task && s.open === 1 && s.run && s.audit, JSON.stringify(s));
 
   // ---------- B. POL-003: return, edit, make the PDF (SoD refused), checks, submit, review, approve (no retraining),
   //               automatic send, decline, through again, sign, Effective with no retraining ----------
@@ -261,7 +273,16 @@ function ok(name, pass, detail) { results.push({ name, pass: !!pass, detail: det
   await go('#/training?tab=matrix'); const mx = await p.locator('table.t tbody tr').count();
   ok('K1 training matrix renders person by document', mx >= 12, mx + ' rows');
   const cellText = await p.locator('table.t').innerText();
-  ok('K2 matrix shows superseded training (earlier version trained, current not)', /v2\.1 → v3\.0|v1\.0 → v2\.0|v1\.1 → v1\.2/.test(cellText) || /Not allocated/.test(cellText), cellText.slice(0, 200));
+  ok('K2 matrix shows training not on the current version ("Old version" or "Missing") and dates under the cells', (/Old version v\d/.test(cellText) || /Missing/.test(cellText)) && /\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/.test(cellText), cellText.slice(0, 200));
+  s = await E(() => {
+    const rows = Q.reports.matrix.rows(), head = rows[0], col = head.indexOf('POL-004 v2.0');
+    const row = n => rows.find(r => r[0] === n) || [];
+    const cells = rows.slice(1).flatMap(r => r.slice(2));
+    return { head: head.slice(0, 2).join(), col, jim: row('Jim Speir')[col], carrie: row('Carrie Foreman')[col], omar: row('Omar Haddad')[col],
+      complete: cells.some(c => /^Complete v\d+\.\d+, \d{4}-\d\d-\d\d/.test(c)), due: cells.some(c => /^Due \d{4}-\d\d-\d\d/.test(c)), intro: /author.+reviewer/.test(Q.reports.matrix.intro),
+      onScreen: [...document.querySelectorAll('table.t tbody tr')].find(tr => /Jim Speir/.test(tr.textContent)).textContent.includes('· A') };
+  });
+  ok('K2b matrix export is a grid (Person, Job title, one column per document version) with dates and the author and reviewer markers; A and R on screen', s.head === 'Person,Job title' && s.col > 1 && /^Complete v2\.0, \d{4}-\d\d-\d\d, author$/.test(s.jim) && /, reviewer$/.test(s.carrie) && /, reviewer$/.test(s.omar) && s.complete && s.due && s.intro && s.onScreen, JSON.stringify(s));
   const [dl] = await Promise.all([p.waitForEvent('download'), click('[data-act="rpt-xlsx"][data-key="matrix"]')]);
   await dl.saveAs(OUT + '/training-matrix.xlsx');
   const [pop] = await Promise.all([ctx.waitForEvent('page'), click('[data-act="rpt-pdf"][data-key="matrix"]')]);
@@ -429,6 +450,112 @@ function ok(name, pass, detail) { results.push({ name, pass: !!pass, detail: det
     return r;
   });
   ok('S11 publishing fails with the connector off: Effective in VeQMS anyway, alert raised, dead-lettered; "Publish again" works', s.st === 'Effective' && s.pub === 'failed' && s.alert && s.dlq && s.again && s.pub2 === 'published', JSON.stringify(s));
+
+  // ---------- P. Amendment requests, the daily job, owning groups, groups, settings, matrix filter ----------
+  await as('u-daniel'); await go('#/documents/SOP-020');
+  const arBefore = await E(() => Object.keys(Q.S.amendments).length);
+  await click('.page-head [data-act="ar-raise"]');
+  await p.selectOption('#ar-reason', 'Error or correction'); await p.selectOption('#ar-pri', '1');
+  await submit();
+  ok('P1 a request needs a description', /Say what needs to change/.test(await p.locator('#drawer-root').innerText()) && await E(n => Object.keys(Q.S.amendments).length === n, arBefore));
+  await p.fill('#ar-desc', 'Step 4 still names the old ticketing system; it should say the service desk portal.'); await submit(); await p.waitForTimeout(250);
+  s = await E(() => {
+    const a = Object.values(Q.S.amendments).sort((x, y) => (x.id < y.id ? 1 : -1))[0], d = Q.S.docs[a.doc];
+    const tasks = Q.S.tasks.filter(t => t.kind === 'amendment-decide' && t.ref === a.id && t.status === 'open').map(t => t.assignee).sort();
+    const told = Q.S.notifications.filter(n => n.href === '#/amendments/' + a.id).map(n => n.to);
+    const groupIds = Q.usersInGroup(d.group).map(u => u.id);
+    const days = Math.round((new Date(a.targetAt) - new Date(a.raisedAt)) / 86400000);
+    return { id: a.id, doc: a.doc, st: a.state, by: a.raisedBy, pri: a.priority, size: a.size, days, hash: location.hash, tasks: tasks.join(), owner: d.owner, group: d.group,
+      groupTold: groupIds.filter(u => u !== 'u-daniel').every(u => told.includes(u)), raiserTold: told.includes('u-daniel'), audit: Q.S.audit.some(e => e.action === 'amendment.raise' && e.summary.indexOf(a.id) === 0) };
+  });
+  const arNew = s.id;
+  ok('P2 Daniel (employee) raises a request: priority 1 (target 5 days), owner and Quality Managers get a decide task, the owning group is told, the raiser isn’t; audited', s.st === 'Requested' && s.by === 'u-daniel' && s.pri === 1 && s.size === 'Minor' && s.days === 5 && s.hash === '#/amendments/' + s.id && s.tasks === [s.owner, 'u-vic'].filter((x, i, l) => l.indexOf(x) === i).sort().join() && s.groupTold && !s.raiserTold && s.audit, JSON.stringify(s));
+  s = await E(() => { Q.S.session.userId = 'u-aud'; const can = Q.wf.ar.canRaise(Q.S.docs['SOP-020']); let err = ''; try { Q.wf.ar.raise('SOP-020', { reason: 'Other', priority: 2, size: 'Minor', description: 'Auditor trying to raise' }); } catch (e) { err = e.message; } Q.S.session.userId = 'u-daniel'; const dan = Q.wf.ar.canDecide(Q.S.amendments['AR-011']); return { can, err, dan }; });
+  ok('P3 the auditor can’t raise a request; Daniel can’t decide one', !s.can && /can’t request/.test(s.err) && !s.dan, JSON.stringify(s));
+  await as('u-vic'); await go('#/today');
+  ok('P4 Victoria (Quality Manager) has "Decide · Amendment request" tasks on Today', (await p.locator('.task-card', { hasText: 'Amendment request' }).count()) >= 1);
+  await go('#/amendments/' + arNew); await click('.page-head [data-act="ar-decide"]');
+  await p.check('#drawer-root input[name="decision"][value="reject"]'); await submit();
+  ok('P5 rejecting needs a note', /Say why the request is rejected/.test(await p.locator('#drawer-root').innerText()) && await E(id => Q.S.amendments[id].state === 'Requested', arNew));
+  await p.fill('#ar-note', 'Covered by the service desk change already in CR-019.'); await submit();
+  s = await E(id => { const a = Q.S.amendments[id]; return { st: a.state, by: a.decidedBy, note: a.decisionNote, told: Q.S.notifications.some(n => n.to === 'u-daniel' && n.title === id + ' rejected: ' + a.doc), task: Q.S.tasks.some(t => t.ref === id && t.status === 'open'), audit: Q.S.audit.some(e => e.action === 'amendment.reject' && e.summary.indexOf(id) === 0) }; }, arNew);
+  ok('P6 rejected with a note: Daniel is told, the decide tasks close, audited (a decision in VeQMS, no Adobe Sign agreement)', s.st === 'Rejected' && s.by === 'u-vic' && /CR-019/.test(s.note) && s.told && !s.task && s.audit, JSON.stringify(s));
+  const usedP = await used();
+  await as('u-mia'); await go('#/amendments/AR-011'); await click('.page-head [data-act="ar-decide"]');
+  await p.selectOption('#ar-to', 'u-sam'); await p.selectOption('#ar-rv', 'u-sam'); await submit();
+  ok('P7 the reviewer must be someone other than the person making the change', /reviewer must be someone other/.test(await p.locator('#drawer-root').innerText()));
+  await p.selectOption('#ar-to', 'u-daniel'); await p.fill('#ar-note', 'Agreed: add the courier step.'); await submit();
+  s = await E(() => {
+    const a = Q.S.amendments['AR-011'], d = Q.S.docs['SOP-014'], v = Q.curVer(d), cr = v.cr && Q.S.crs[v.cr];
+    return { st: a.state, by: a.decidedBy, ver: a.newVer, v: v.v, vState: v.state, dState: d.state, author: d.author, rev: d.reviewers.map(r => r.u).join(), sum: v.summary, cr: cr && cr.state + ':' + cr.owner, task: Q.S.tasks.some(t => t.kind === 'author' && t.record === 'SOP-014' && t.assignee === 'u-daniel' && t.status === 'open'),
+      told: Q.S.notifications.some(n => n.to === 'u-daniel' && /Please make the change to SOP-014 \(AR-011\)/.test(n.title)), audit: Q.S.audit.some(e => e.action === 'amendment.approve' && /AR-011 approved by Mia Santos/.test(e.summary)) };
+  });
+  ok('P8 Mia (owner) approves AR-011: a minor version v1.5 starts with Daniel as author and Jim as reviewer; a change request opens for it; Daniel is told', s.st === 'In progress' && s.by === 'u-mia' && s.ver === '1.5' && s.v === '1.5' && s.dState === 'Draft' && s.author === 'u-daniel' && s.rev === 'u-sam' && /^AR-011: /.test(s.sum) && s.cr === 'In execution:u-daniel' && s.task && s.told && s.audit, JSON.stringify(s));
+  ok('P9 deciding a request uses no Adobe Sign transaction', (await used()) === usedP);
+  s = await E(() => { const a = Q.S.amendments['AR-003']; return { st: a.state, at: !!a.completedAt, audit: Q.S.audit.some(e => e.action === 'amendment.complete' && /AR-003 completed/.test(e.summary)) }; });
+  ok('P10 AR-003 completed when POL-003 v1.1 became Effective (section B)', s.st === 'Completed' && s.at && s.audit, JSON.stringify(s));
+  // The daily job: flags requests past their target once, raises a request for a review due within 30 days, closes an earlier review still open.
+  await E(() => {
+    Q.S.reviews['PR-038'].due = Q.iso(Q.addDays(new Date(), 10));
+    Q.S.amendments['AR-012'].targetAt = Q.iso(Q.addDays(new Date(), -1));
+    Q.S.reviews['PR-099'] = { id: 'PR-099', doc: 'REG-001', ver: '4.0', reviewer: 'u-vic', due: Q.iso(Q.addDays(new Date(), -400)), notice: 60, approval: true, created: Q.iso(Q.addDays(new Date(), -800)), state: 'Open' };
+    Q.save();
+  });
+  await as('u-vic'); await go('#/admin/automations'); await click('[data-act="daily-job"]');
+  s = await E(() => {
+    const raised = Object.values(Q.S.amendments).filter(a => a.review === 'PR-038');
+    const pr99 = Q.S.reviews['PR-099'];
+    return { raised: raised.map(a => [a.state, a.raisedBy, a.reason, a.priority, a.size].join(':')).join(), desc: raised[0] && raised[0].description, ar12: !!Q.S.amendments['AR-012'].overdueNotifiedAt,
+      vicTold: Q.S.notifications.some(n => n.to === 'u-vic' && /AR-012 is past its target/.test(n.title)), pr99: pr99.state + ':' + pr99.supersededBy, last: Q.S.settings.lastDailyJob.slice(0, 10) === new Date().toISOString().slice(0, 10),
+      audit: Q.S.audit.some(e => e.action === 'job.daily' && /run now by Victoria E\./.test(e.summary)) };
+  });
+  ok('P11 "Run the daily job now": raises a request for a review due within 30 days, flags an overdue request, closes an earlier review still open, logs the run', s.raised === 'Requested::Periodic review:2:Minor' && /^Periodic review due \d{4}-\d\d-\d\d: check SOP-012 is still fit for purpose/.test(s.desc) && s.ar12 && s.vicTold && s.pr99 === 'Superseded:PR-037' && s.last && s.audit, JSON.stringify(s));
+  s = await E(() => { const r = Q.dailyJob(true); return r; });
+  ok('P12 running it again changes nothing (nothing raised or flagged twice)', s.raised === 0 && s.overdue === 0 && s.superseded === 0, JSON.stringify(s));
+  await go('#/documents/reviews?within=30');
+  const rd = await p.locator('main').innerText();
+  ok('P13 Documents → Reviews due lists open reviews soonest first with the request covering each', /Reviews due/.test(rd) && /SOP-012/.test(rd) && /AR-0\d\d/.test(rd) && !/PR-042/.test(rd), rd.slice(0, 200));
+  // Owning group, by the owner.
+  await as('u-sam'); await go('#/documents/SOP-012'); await click('[data-act="doc-group"]');
+  await p.selectOption('#dg', 'Document controllers'); await submit();
+  s = await E(() => ({ g: Q.S.docs['SOP-012'].group, audit: Q.S.audit.some(e => e.objectId === 'SOP-012' && /owning group/i.test(e.summary) && /Document controllers/.test(e.summary)) }));
+  ok('P14 the owner changes the owning group; audited with old and new values', s.g === 'Document controllers' && s.audit, JSON.stringify(s));
+  // Groups: read-only for a Quality Manager; a System Administrator imports a CSV and edits members.
+  await as('u-vic'); await go('#/admin/groups?group=Document%20controllers');
+  s = await E(() => ({ form: !!document.querySelector('form[data-submit="grp-members"]'), imp: !!document.querySelector('form[data-submit="grp-import"]'), rows: document.querySelectorAll('table.t tbody tr').length }));
+  ok('P15 a Quality Manager sees the groups and members but can’t change them', !s.form && !s.imp && s.rows >= 5, JSON.stringify(s));
+  await as('u-hannah'); await go('#/admin/groups');
+  await p.fill('#gcsv', 'Group,Email\nDocument controllers,daniel.greenwood@veqms.example\nIT team,mia.santos@veqms.example\nAuditors liaison,ruth.adeyemi@veqms.example\nDocument controllers,nobody@veqms.example');
+  await click('form[data-submit="grp-import"] button[type="submit"]'); await p.waitForTimeout(200);
+  s = await E(() => ({ dan: Q.user('u-daniel').groups.includes('Document controllers'), mia: Q.user('u-mia').groups.includes('IT team'), ruth: Q.user('u-ruth').groups.includes('Auditors liaison'),
+    newGroup: (Q.S.groups.find(g => g.name === 'Auditors liaison') || {}).source, skipped: document.querySelector('main').innerText,
+    audit: Q.S.audit.filter(e => e.action === 'group.members' && /CSV import/.test(e.summary)).length }));
+  ok('P16 CSV import: adds members to VeQMS groups, creates a missing group, skips Entra ID groups and unknown emails (listed), audited', s.dan && !s.mia && s.ruth && s.newGroup === 'VeQMS' && /IT team comes from Entra ID/.test(s.skipped) && /nobody@veqms\.example/.test(s.skipped) && s.audit === 2, JSON.stringify({ ...s, skipped: '' }));
+  await go('#/admin/groups?group=Document%20controllers');
+  await p.uncheck('form[data-submit="grp-members"] input[value="u-daniel"]'); await click('form[data-submit="grp-members"] button[type="submit"]');
+  s = await E(() => ({ dan: Q.user('u-daniel').groups.includes('Document controllers'), audit: Q.S.audit.some(e => e.action === 'group.members' && /removed Daniel Greenwood/.test(e.summary)) }));
+  ok('P17 a System Administrator removes a member; audited', !s.dan && s.audit, JSON.stringify(s));
+  // Settings: targets and review periods (Quality Manager).
+  await as('u-vic'); await go('#/admin/settings');
+  await p.fill('#sp1', '7'); await p.fill('#srv-POL', '36'); await click('form[data-submit="set-amend"] button[type="submit"]');
+  s = await E(() => ({ t1: Q.S.settings.amendTargets[1], pol: Q.reviewMonths(Q.S.docs['POL-001']), wi: Q.reviewMonths(Q.S.docs['WI-003']), sop: Q.reviewMonths(Q.S.docs['SOP-012']), target: Math.round((new Date(Q.wf.ar.target(1)) - new Date()) / 86400000), audit: Q.S.audit.some(e => e.action === 'config' && e.objectId === 'amendments.reviews') }));
+  ok('P18 a Quality Manager sets the priority 1 target and a review period by type; work instructions stay 24 months, others 12; audited', s.t1 === 7 && s.pol === 36 && s.wi === 24 && s.sop === 12 && s.target === 7 && s.audit, JSON.stringify(s));
+  await E(() => { Q.S.settings.amendTargets[1] = 5; delete Q.S.settings.reviewMonths.Policy; Q.save(); });
+  // Training matrix: outstanding only; records: days late; what changed.
+  await go('#/training?tab=matrix');
+  const allRows = await p.locator('table.t tbody tr').count();
+  await go('#/training?tab=matrix&show=outstanding');
+  s = await E(() => {
+    const rows = [...document.querySelectorAll('table.t tbody tr')];
+    const out = ['Due', 'Overdue', 'Old version', 'Missing'];
+    const grid = Q.reports.matrix.rows(), cols = grid[0].length;
+    const colsOk = grid[0].slice(2).every((h, i) => grid.slice(1).some(r => /^(Due|Overdue|Old version|Missing)/.test(r[i + 2])));
+    const rowsOk = grid.slice(1).every(r => r.slice(2).some(c => /^(Due|Overdue|Old version|Missing)/.test(c)));
+    return { n: rows.length, every: rows.every(tr => out.some(o => tr.textContent.includes(o))), export: grid.length - 1, cols, colsOk, rowsOk, title: Q.reports.matrix.title };
+  });
+  ok('P19 "Outstanding only" keeps people and documents with something still to do, on screen and in the export', s.n > 0 && s.n <= allRows && s.every && s.export === s.n && s.colsOk && s.rowsOk && /outstanding only/.test(s.title), JSON.stringify(s) + ' of ' + allRows);
+  s = await E(() => { const rows = Q.trainingRows(Q.S.assignments); const h = rows[0]; return { late: h.indexOf('Days late'), what: h.indexOf('What changed'), lateVal: rows.slice(1).some(r => typeof r[h.indexOf('Days late')] === 'number' && r[h.indexOf('Days late')] > 0), onTime: rows.slice(1).some(r => r[h.indexOf('Days late')] === 0) }; });
+  ok('P20 training records carry days late and what changed in the version', s.late > 0 && s.what > 0 && s.lateVal && s.onTime, JSON.stringify(s));
 
   // ---------- N. Smoke test on the changed state ----------
   await go('#/today');

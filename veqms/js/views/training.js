@@ -40,10 +40,11 @@
 
   // Shared rows for every training export (PDF and Excel).
   Q.trainingRows = function (list) {
-    var rows = [['Person', 'Account status', 'Document', 'Title', 'Version', 'Allocated by', 'Reason', 'Assigned (UTC)', 'Due (UTC)', 'Completed (UTC)', 'Record status', 'Statement', 'Knowledge check', 'Agreement ID', 'Correction of', 'Correction reason', 'Record ID']];
+    var rows = [['Person', 'Account status', 'Document', 'Title', 'Version', 'What changed', 'Allocated by', 'Reason', 'Assigned (UTC)', 'Due (UTC)', 'Completed (UTC)', 'Days late', 'Record status', 'Statement', 'Knowledge check', 'Agreement ID', 'Correction of', 'Correction reason', 'Record ID']];
     list.slice().sort(Q.by(function (a) { return Q.fullName(a.user) + a.doc + a.assigned; })).forEach(function (a) {
       var u = Q.user(a.user);
-      rows.push([u.name, a.leaver ? 'Left' : u.status, a.doc, a.title, a.ver, by(a), a.allocReason || '', Q.fmtUtc(a.assigned), a.due ? Q.fmtUtc(a.due) : '', a.completed ? Q.fmtUtc(a.completed) : '', Q.trStatus(a), a.statement || '', a.quiz || '', a.agreement || '', a.correctionOf || '', a.correctionReason || '', a.id]);
+      var late = Q.daysLate(a);
+      rows.push([u.name, a.leaver ? 'Left' : u.status, a.doc, a.title, a.ver, Q.verSummary(a), by(a), a.allocReason || '', Q.fmtUtc(a.assigned), a.due ? Q.fmtUtc(a.due) : '', a.completed ? Q.fmtUtc(a.completed) : '', late == null ? '' : late, Q.trStatus(a), a.statement || '', a.quiz || '', a.agreement || '', a.correctionOf || '', a.correctionReason || '', a.id]);
     });
     return rows;
   };
@@ -76,6 +77,7 @@
         return h`<div class="card card-pad mb-8"><div class="spread" style="align-items:flex-start;flex-wrap:wrap">
           <div><div class="tc-kicker row-wrap small muted">Read and understood · ${a.allocReason} · allocated by ${by(a)} ${Q.dueChip(a.due)}</div>
             <div style="font-weight:600;margin-top:4px">${a.doc} ${a.title} v${a.ver}</div>
+            ${Q.verSummary(a) ? h`<div class="small muted" style="margin-top:4px">What changed in v${a.ver}: ${Q.verSummary(a)}</div>` : ''}
             <div class="row-wrap mt-8 small"><span class="chip ${opened ? 'chip-done' : 'chip-outline'}">1 Open the PDF and read${opened ? ' · opened ' + Q.fmtShort(opened) : ''}</span>${aud.quiz ? h`<span class="chip chip-outline">2 Knowledge check · ${quizFor(a.doc).length} questions</span>` : ''}<span class="chip chip-outline">${aud.quiz ? '3' : '2'} Confirm</span></div></div>
           ${Q.readOnly() ? '' : h`<button class="btn ${opened ? 'btn-primary' : ''}" data-act="train-start" data-id="${a.id}">${opened ? 'Continue' : 'Start'}</button>`}</div></div>`;
       }) : Q.empty('No training due', 'When a document you must train on changes, the new version shows up here.')}
@@ -103,7 +105,7 @@
     function body() {
       var opened = Q.pdfOpenedAt(a);
       var steps = h`<div class="sign-steps" style="grid-template-columns:repeat(${quiz ? 3 : 2},1fr)"><div class="${st.step === 1 ? 'on' : 'ok'}">1 Read</div>${quiz ? h`<div class="${st.step === 2 ? 'on' : st.step > 2 ? 'ok' : ''}">2 Knowledge check</div>` : ''}<div class="${st.step === 3 ? 'on' : ''}">${quiz ? '3' : '2'} Confirm</div></div>`;
-      if (st.step === 1) return h`${steps}<div class="spread mb-8" style="flex-wrap:wrap"><span class="small ${opened ? '' : 'muted'}">${opened ? 'You opened the PDF of v' + v.v + ' on ' + Q.fmtDateTime(opened) + '.' : 'Open the PDF of v' + v.v + ' and read it in full. VeQMS records that you opened it.'}</span>${pdfButton(!opened)}</div>
+      if (st.step === 1) return h`${steps}${v.summary ? h`<div class="callout plain mb-16"><strong>What changed in v${v.v}</strong><p class="small" style="margin:4px 0 0">${v.summary}</p></div>` : ''}<div class="spread mb-8" style="flex-wrap:wrap"><span class="small ${opened ? '' : 'muted'}">${opened ? 'You opened the PDF of v' + v.v + ' on ' + Q.fmtDateTime(opened) + '.' : 'Open the PDF of v' + v.v + ' and read it in full. VeQMS records that you opened it.'}</span>${pdfButton(!opened)}</div>
         <div class="viewer" style="max-height:52vh"><div class="page" style="min-height:0">${h`<h2>${d.id} ${d.title}</h2><div class="doc-meta"><span>Version ${v.v}</span><span>${d.classification.toUpperCase()}</span></div>`}${v.content.map(function (b) { return b.t === 'h' ? h`<h3>${b.x}</h3>` : h`<p>${b.x}</p>`; })}</div></div>
         <label class="check mt-16"><input type="checkbox" name="read" ${st.read ? 'checked' : ''}> I have read all of ${d.id} v${v.v}</label>`;
       if (st.step === 2) return h`${steps}<p class="small muted">Answer all ${quiz.length} questions. You can try again if one is wrong.</p>${quiz.map(function (x, i) {
@@ -137,36 +139,83 @@
     var cur = Q.effVer(d), recs = Q.S.assignments.filter(function (a) { return a.user === u.id && a.doc === d.id && !a.noRetrain && !a.closed; }).sort(Q.by('assigned', -1));
     var counts = Q.trainVersions(d);
     var curRec = recs.find(function (a) { return counts.indexOf(a.ver) >= 0 && Q.trStatus(a) !== 'Corrected'; });
-    if (curRec) return { status: Q.trStatus(curRec), rec: curRec, trained: curRec.completed ? curRec.ver : null, current: cur.v };
+    if (curRec) {
+      var st = Q.trStatus(curRec);
+      st = st === 'Complete' ? 'Complete' : st === 'Overdue' ? 'Overdue' : 'Assigned';
+      var why = curRec.allocReason || '';
+      return { status: st, rec: curRec, trained: curRec.completed ? curRec.ver : null, current: cur.v, due: curRec.due || null, completed: curRec.completed || null,
+        role: why.indexOf('(authored)') >= 0 ? 'author' : why.indexOf('(reviewed)') >= 0 ? 'reviewer' : null };
+    }
     var older = recs.filter(function (a) { return a.completed && counts.indexOf(a.ver) < 0; }).sort(Q.by(function (a) { return a.completed; }, -1))[0];
     if (Q.inAudience(d, u)) return { status: older ? 'Superseded' : 'Not allocated', rec: older || null, trained: older ? older.ver : null, current: cur.v };
     if (older) return { status: 'Not required', rec: older, trained: older.ver, current: cur.v };
     return null;
   };
   function matrixPeople(q) { return Q.activeUsers().filter(function (u) { return u.roles.indexOf('auditor') < 0 && (!q.g || u.groups.indexOf(q.g) >= 0); }).sort(Q.by('name')); }
+  // Cells that still need someone to act: due, overdue, trained only on an earlier version, or missing a record.
+  Q.MATRIX_OUTSTANDING = ['Assigned', 'Overdue', 'Not allocated', 'Superseded'];
+  // People and documents shown, after the "Outstanding only" choice (as on screen and in the exports).
+  function matrixShown(q) {
+    var docs = matrixDocs(), people = matrixPeople(q);
+    if (q.show !== 'outstanding') return { docs: docs, people: people };
+    var todo = function (u, d) { var c = Q.trCell(u, d); return !!c && Q.MATRIX_OUTSTANDING.indexOf(c.status) >= 0; };
+    people = people.filter(function (u) { return docs.some(function (d) { return todo(u, d); }); });
+    docs = docs.filter(function (d) { return people.some(function (u) { return todo(u, d); }); });
+    return { docs: docs, people: people };
+  }
+  // One cell as text for the exports: status, then the completion date (done) or due date (open) in UTC, then the
+  // author or reviewer marker.
+  Q.matrixCellText = function (c) {
+    if (!c) return '';
+    var day = function (iso) { return iso ? new Date(iso).toISOString().slice(0, 10) : ''; };
+    var join = function () { return Array.prototype.slice.call(arguments).filter(Boolean).join(', '); };
+    var role = c.role || '';
+    switch (c.status) {
+      case 'Complete': return join('Complete v' + (c.trained || c.current), day(c.completed), role);
+      case 'Assigned': return join(c.due ? 'Due ' + day(c.due) : 'Due', role);
+      case 'Overdue': return join('Overdue', c.due ? 'due ' + day(c.due) : '', role);
+      case 'Superseded': return 'Old version v' + (c.trained || '?');
+      case 'Not allocated': return 'Missing';
+      default: return 'Not required';
+    }
+  };
   function matrixRows(q) {
-    var rows = [['Person', 'Groups', 'Document', 'Title', 'Current version', 'Version trained', 'Status', 'Assigned (UTC)', 'Due (UTC)', 'Completed (UTC)']];
-    matrixPeople(q).forEach(function (u) { matrixDocs().forEach(function (d) { var c = Q.trCell(u, d); if (!c) return; var r = c.rec || {}; rows.push([u.name, u.groups.join('; '), d.id, d.title, c.current, c.trained || '', c.status, r.assigned ? Q.fmtUtc(r.assigned) : '', r.due ? Q.fmtUtc(r.due) : '', r.completed ? Q.fmtUtc(r.completed) : '']); }); });
+    var m = matrixShown(q);
+    var rows = [['Person', 'Job title'].concat(m.docs.map(function (d) { return d.id + ' v' + Q.effVer(d).v; }))];
+    m.people.forEach(function (u) { rows.push([u.name, u.title || ''].concat(m.docs.map(function (d) { return Q.matrixCellText(Q.trCell(u, d)); }))); });
     return rows;
   }
   function matrixTab(q) {
-    var docs = matrixDocs(), people = matrixPeople(q);
-    Q.reports.matrix = { title: 'Training matrix' + (q.g ? ': ' + q.g : ''), file: 'training-matrix', rows: function () { return matrixRows(q); }, intro: 'Person by document: version trained, current version, status and dates.' };
+    var m = matrixShown(q), docs = m.docs, people = m.people;
+    var counts = { done: 0, open: 0, overdue: 0, missing: 0 };
+    matrixPeople(q).forEach(function (u) { matrixDocs().forEach(function (d) { var c = Q.trCell(u, d); if (!c) return;
+      if (c.status === 'Complete') counts.done++; else if (c.status === 'Assigned') counts.open++; else if (c.status === 'Overdue') counts.overdue++; else if (c.status === 'Not allocated' || c.status === 'Superseded') counts.missing++; }); });
+    Q.reports.matrix = { title: 'Training matrix' + (q.g ? ': ' + q.g : '') + (q.show === 'outstanding' ? ' (outstanding only)' : ''), file: 'training-matrix', rows: function () { return matrixRows(q); },
+      intro: (q.g ? 'Group: ' + q.g + '. ' : 'Everyone. ') + (q.show === 'outstanding' ? 'Outstanding only. ' : '') + 'Each cell: the status, then the completion date (done) or due date (open), in UTC. "author" or "reviewer": the person wrote or reviewed the version, and their training record comes from signing it. "Old version": trained on an earlier version only. "Missing": in the audience with no record.' };
     var CLS = { 'Complete': 'chip-done', 'Overdue': 'chip-overdue', 'Assigned': 'chip-turn', 'Superseded': 'chip-due', 'Not allocated': 'chip-overdue', 'Not required': 'chip-outline' };
     var cell = function (u, d) {
       var c = Q.trCell(u, d);
       if (!c) return h`<td class="muted" title="Not in the audience">·</td>`;
       var r = c.rec;
       var tip = u.name + ' · ' + d.id + ' · current v' + c.current + (c.trained ? ' · trained on v' + c.trained : '') + (r && r.completed ? ' on ' + Q.fmtDate(r.completed) : '') + (r && !r.completed && r.due ? ' · due ' + Q.fmtDate(r.due) : '') + ' · ' + c.status;
-      var label = c.status === 'Complete' ? 'v' + c.trained : c.status === 'Assigned' ? 'Due ' + Q.fmtShort(r.due) : c.status === 'Overdue' ? 'Overdue' : c.status === 'Superseded' ? 'v' + c.trained + ' → v' + c.current : c.status === 'Not required' ? 'v' + c.trained : 'Not allocated';
-      return h`<td><button class="chip ${CLS[c.status] || ''}" style="border:0;cursor:pointer" title="${tip}" aria-label="${tip}" ${Q.raw(r ? 'data-act="go" data-href="' + Q.esc('#/training?tab=matrix' + (q.g ? '&g=' + q.g : '') + '&rec=' + r.id) + '"' : '')}>${label}</button></td>`;
+      if (c.role) tip += ' · ' + c.role + ' of this version (their record comes from signing it)';
+      var label = c.status === 'Complete' ? 'v' + c.trained : c.status === 'Assigned' ? 'Due' : c.status === 'Overdue' ? 'Overdue' : c.status === 'Superseded' ? 'Old version v' + c.trained : c.status === 'Not required' ? 'v' + c.trained : 'Missing';
+      var when = c.status === 'Complete' ? c.completed : (c.status === 'Assigned' || c.status === 'Overdue') ? c.due : null;
+      var mark = c.role ? (c.role === 'author' ? 'A' : 'R') : '';
+      return h`<td><button class="chip ${CLS[c.status] || ''}" style="border:0;cursor:pointer" title="${tip}" aria-label="${tip}" ${Q.raw(r ? 'data-act="go" data-href="' + Q.esc('#/training?tab=matrix' + (q.g ? '&g=' + q.g : '') + (q.show ? '&show=' + q.show : '') + '&rec=' + r.id) + '"' : '')}>${label}${mark ? h`<b> · ${mark}</b>` : ''}</button>${when ? h`<div class="small muted">${Q.fmtShort(when)}</div>` : ''}</td>`;
     };
     return h`<div class="toolbar"><select class="select" data-change="qfilter" data-key="g" aria-label="Group"><option value="">Everyone</option>${Q.S.groups.map(function (g) { return h`<option ${q.g === g.name ? 'selected' : ''}>${g.name}</option>`; })}</select>
+        <label class="check small"><input type="checkbox" data-change="tr-outstanding" ${q.show === 'outstanding' ? 'checked' : ''}> Outstanding only</label>
         <span class="legend small"><span><i style="background:var(--done-bg)"></i>Trained on current</span><span><i style="background:var(--due-bg)"></i>Trained on an earlier version</span><span><i style="background:var(--overdue-bg)"></i>Overdue or not allocated</span></span>
         <span style="margin-left:auto">${Q.reportButtons('matrix')}</span></div>
-      <div class="table-wrap"><table class="t"><caption class="sr-only">Training matrix, person by document</caption><thead><tr><th scope="col">Person</th>${docs.map(function (d) { return h`<th scope="col" title="${d.title}"><a href="#/documents/${d.id}?tab=training">${d.id}</a><div class="small muted" style="font-weight:400;text-transform:none;letter-spacing:0">v${Q.effVer(d).v}</div></th>`; })}</tr></thead>
-        <tbody>${people.map(function (u) { return h`<tr><th scope="row" style="white-space:nowrap;text-transform:none;letter-spacing:0;font-size:14px;color:var(--ink)"><a href="#/training?tab=records&u=${u.id}">${u.name}</a><div class="small muted" style="font-weight:400">${u.title}</div></th>${docs.map(function (d) { return cell(u, d); })}</tr>`; })}</tbody></table></div>
-      <p class="small muted mt-8">“·” means the person isn’t in that document’s audience. Select a cell to open the record. “Not allocated” means someone in the audience has no record for the current version: check their start date or group.</p>`;
+      <div class="grid-4 mb-16">
+        <div class="card kpi"><div class="kpi-label">Complete</div><div class="kpi-value">${counts.done}</div></div>
+        <div class="card kpi"><div class="kpi-label">Due</div><div class="kpi-value">${counts.open}</div></div>
+        <div class="card kpi"><div class="kpi-label">Overdue</div><div class="kpi-value" style="color:${counts.overdue ? 'var(--overdue)' : 'inherit'}">${counts.overdue}</div></div>
+        <div class="card kpi"><div class="kpi-label">Not on current version</div><div class="kpi-value">${counts.missing}</div></div></div>
+      ${people.length && docs.length ? h`<div class="table-wrap"><table class="t"><caption class="sr-only">Training matrix, person by document</caption><thead><tr><th scope="col">Person</th>${docs.map(function (d) { return h`<th scope="col" title="${d.title}"><a href="#/documents/${d.id}?tab=training">${d.id}</a><div class="small muted" style="font-weight:400;text-transform:none;letter-spacing:0">v${Q.effVer(d).v}</div></th>`; })}</tr></thead>
+        <tbody>${people.map(function (u) { return h`<tr><th scope="row" style="white-space:nowrap;text-transform:none;letter-spacing:0;font-size:14px;color:var(--ink)"><a href="#/training?tab=records&u=${u.id}">${u.name}</a><div class="small muted" style="font-weight:400">${u.title}</div></th>${docs.map(function (d) { return cell(u, d); })}</tr>`; })}</tbody></table></div>` : Q.empty('Nothing to show', q.show === 'outstanding' ? 'Nobody in this group has training outstanding.' : 'No one in this group has training allocated.')}
+      <p class="small muted mt-8">Dates are the due date for open training and the completion date for done training. A and R mark the author and reviewers of the version: their training record comes from signing it. “Old version” means the person trained on an earlier version and has not yet confirmed the current one. “Missing” means the document’s audience includes them but no record exists; tell the Quality Manager. “·” means the person isn’t in that document’s audience. Select a cell to open the record. The Excel and PDF exports carry the same dates and markers, and follow the group and “Outstanding only” choices.</p>`;
   }
 
   // ---------- Records: everything, or one person, or one document ----------
@@ -197,14 +246,16 @@
         <select class="select" data-change="qfilter" data-key="st" aria-label="Status"><option value="">Any status</option>${['Complete', 'Assigned', 'Overdue', 'Superseded', 'Corrected', 'Correction', 'Withdrawn', 'Left'].map(function (s) { return h`<option ${q.st === s ? 'selected' : ''}>${s}</option>`; })}</select>
         <label class="check small"><input type="checkbox" data-change="tr-all" ${q.all ? 'checked' : ''}> Include superseded, withdrawn and corrected</label>
         <span style="margin-left:auto">${Q.reportButtons('records')}</span></div>
-      ${Q.table({ id: 'trrec', rows: rows.map(function (a) { var x = Q.user(a.user); return Object.assign({ name: x.name + (a.leaver ? ' · left' : ''), st: Q.trStatus(a) }, a); }), defaultSort: 'due', caption: title,
+      ${Q.table({ id: 'trrec', rows: rows.map(function (a) { var x = Q.user(a.user); return Object.assign({ name: x.name + (a.leaver ? ' · left' : ''), st: Q.trStatus(a), late: Q.daysLate(a) }, a); }), defaultSort: 'due', caption: title,
         href: function (a) { return '#/training?tab=records' + (q.u ? '&u=' + q.u : '') + (q.d ? '&d=' + q.d : '') + (q.all ? '&all=1' : '') + (q.st ? '&st=' + q.st : '') + '&rec=' + a.id; },
         cols: [{ key: 'name', label: 'Person' }, { key: 'doc', label: 'Document', render: function (a) { return h`${a.doc} v${a.ver}`; } }, { key: 'allocReason', label: 'Allocated', render: function (a) { return h`<span class="small">${a.allocReason} · ${by(a)}</span>`; } },
           { key: 'assigned', label: 'Assigned', render: function (a) { return Q.fmtShort(a.assigned); } }, { key: 'due', label: 'Due', render: function (a) { return a.due ? Q.fmtShort(a.due) : '—'; } },
-          { key: 'completed', label: 'Completed (UTC)', render: function (a) { return a.completed ? Q.fmtUtc(a.completed) : '—'; } }, { key: 'st', label: 'Status', render: function (a) { return h`${Q.chip(a.st)}${a.agreement ? h` <span class="small muted">· Adobe Sign</span>` : ''}`; } }] })}
+          { key: 'completed', label: 'Completed (UTC)', render: function (a) { return a.completed ? Q.fmtUtc(a.completed) : '—'; } },
+          { key: 'late', label: 'Days late', render: function (a) { return a.late == null ? '—' : a.late === 0 ? h`<span class="muted">On time</span>` : h`<span style="color:var(--overdue)">${a.late}</span>`; } }, { key: 'st', label: 'Status', render: function (a) { return h`${Q.chip(a.st)}${a.agreement ? h` <span class="small muted">· Adobe Sign</span>` : ''}`; } }] })}
       <p class="small muted mt-8">Completed records can’t be edited or deleted by anyone, administrators included. A correction is a new record with a reason; the original stays. Leavers’ records are kept.</p>`;
   }
   Q.on['tr-all'] = function (el) { Q.setQuery({ all: el.checked ? '1' : '' }); };
+  Q.on['tr-outstanding'] = function (el) { Q.setQuery({ show: el.checked ? 'outstanding' : '' }); };
   Q.act['tr-reminders'] = function () { var r = Q.sendReminders(); Q.toast('Sent ' + Q.plural(r.sent, 'reminder') + ' and ' + Q.plural(r.overdue, 'overdue notice') + ' · logged'); Q.refresh(); };
 
   function fmtVals(o) {
@@ -221,9 +272,11 @@
       body: h`<div class="row-wrap mb-16">${Q.chip(status)}${a.completed ? h`<span class="chip chip-outline">${Q.icon('lock', 'ico-sm')} Locked</span>` : ''}${a.agreement ? Q.chip('From Adobe Sign approval', 'chip-outline') : ''}</div>
         <dl class="dl mb-16"><div><dt>Person</dt><dd>${Q.fullName(a.user)}${a.leaver ? ' (left)' : ''}</dd></div><div><dt>Document</dt><dd>${Q.recLink(a.doc, { short: true })} · v${a.ver}</dd></div>
           <div style="grid-column:1/-1"><dt>Title</dt><dd>${a.title}</dd></div>
+          ${Q.verSummary(a) ? h`<div style="grid-column:1/-1"><dt>What changed in v${a.ver}</dt><dd>${Q.verSummary(a)}</dd></div>` : ''}
           <div><dt>Allocated by</dt><dd>${by(a)}</dd></div><div><dt>Reason</dt><dd>${a.allocReason}</dd></div>
           <div><dt>Assigned (UTC)</dt><dd>${Q.fmtUtc(a.assigned)}</dd></div><div><dt>Due (UTC)</dt><dd>${a.due ? Q.fmtUtc(a.due) : '—'}</dd></div>
-          <div><dt>Completed (UTC)</dt><dd>${a.completed ? Q.fmtUtc(a.completed) : '—'}</dd></div><div><dt>Knowledge check</dt><dd>${a.quiz || '—'}</dd></div>
+          <div><dt>Completed (UTC)</dt><dd>${a.completed ? Q.fmtUtc(a.completed) : '—'}</dd></div><div><dt>Days late</dt><dd>${Q.daysLate(a) == null ? '—' : Q.daysLate(a) === 0 ? 'On time' : Q.daysLate(a)}</dd></div>
+          <div><dt>Knowledge check</dt><dd>${a.quiz || '—'}</dd></div>
           ${a.statement ? h`<div style="grid-column:1/-1"><dt>Statement</dt><dd>${a.statement}</dd></div>` : ''}
           ${a.via ? h`<div><dt>Identity</dt><dd>${a.via}</dd></div>` : ''}
           ${a.agreement ? h`<div style="grid-column:1/-1"><dt>Adobe Sign agreement</dt><dd><button type="button" class="btn-link mono" style="padding:0;min-height:0" data-act="es-agreement" data-id="${a.agreement}">${a.agreement}</button></dd></div>` : ''}

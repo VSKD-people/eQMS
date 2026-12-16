@@ -96,7 +96,18 @@
   Q.selectedPanel = function (t, readonly) {
     var r = Q.rec(t.record), k = Q.kindOf(t.record), m = Q.taskMeta(t);
     var inner;
-    if (k === 'doc') {
+    var ar = t.kind === 'amendment-decide' && t.ref ? Q.S.amendments[t.ref] : null;
+    if (ar) {
+      var ad = Q.S.docs[ar.doc];
+      inner = h`<h2>${ar.id} · ${ad.id} ${ad.title}</h2>
+        <div class="row-wrap mt-8">${Q.stateChip(ar.state)}${Q.chip('Priority ' + ar.priority, ar.priority === 1 ? 'chip-turn' : 'chip-outline')}${Q.chip(ar.size, 'chip-outline')}${Q.wf.ar.overdue(ar) ? Q.chip('Overdue', 'chip-overdue') : ''}</div>
+        <hr>
+        <div style="font-weight:600;margin-bottom:4px" class="small">${ar.reason}</div>
+        <p class="small">${ar.description}</p>
+        <dl class="dl mt-16"><div><dt>Raised by</dt><dd>${ar.raisedBy ? Q.fullName(ar.raisedBy) : 'The daily job'}</dd></div><div><dt>Raised</dt><dd>${Q.fmtDate(ar.raisedAt)}</dd></div>
+          <div><dt>Target</dt><dd>${Q.dueChip(ar.targetAt)}</dd></div><div><dt>Document owner</dt><dd>${Q.name(ad.owner)}</dd></div></dl>
+        <p class="small muted mt-16">Approve to start the new version and name who makes the change, or reject with a note. This is a decision in VeQMS, not a signature.</p>`;
+    } else if (k === 'doc') {
       var d = r, v = Q.curVer(d);
       var states = Q.DOC_STATES;
       var si = states.indexOf(d.state);
@@ -121,7 +132,7 @@
     } else if (k === 'review') {
       var doc = Q.S.docs[r.doc];
       inner = h`<h2>Periodic review · ${doc.id}</h2><p class="small muted" style="margin-top:2px">${doc.title} v${(Q.effVer(doc) || Q.curVer(doc)).v}</p>
-        <dl class="dl mt-16"><div><dt>Review due</dt><dd>${Q.fmtDate(r.due)}</dd></div><div><dt>Frequency</dt><dd>Every ${doc.periodic.months} months</dd></div><div><dt>Last effective</dt><dd>${Q.fmtDate(doc.effective)}</dd></div><div><dt>Approval required</dt><dd>${r.approval ? 'Yes' : 'No'}</dd></div></dl>
+        <dl class="dl mt-16"><div><dt>Review due</dt><dd>${Q.fmtDate(r.due)}</dd></div><div><dt>Frequency</dt><dd>Every ${Q.reviewMonths(doc)} months</dd></div><div><dt>Last effective</dt><dd>${Q.fmtDate(doc.effective)}</dd></div><div><dt>Approval required</dt><dd>${r.approval ? 'Yes' : 'No'}</dd></div></dl>
         <p class="small mt-16">Choose <b>No update needed</b> (signed; the next review date resets) or <b>Needs update</b> (starts a new draft or a change request).</p>`;
     } else if (r) {
       var states2 = { cr: ['Planning', 'Review', 'Approval', 'In execution', 'Effectiveness check', 'Closed'], capa: ['Planning', 'Execution', 'Effectiveness check', 'Closed'], qe: ['Open', 'Assessment', 'CAPA raised', 'Closed'], obs: ['New', 'Escalated'] }[k];

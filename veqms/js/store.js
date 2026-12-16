@@ -8,7 +8,7 @@
   Q.load = function () {
     var s = null;
     try { var raw = localStorage.getItem(KEY); if (raw) s = JSON.parse(raw); } catch (e) { s = null; }
-    if (!s || s.version !== 12) { s = Q.seed(); Q.S = s; Q.seedAudit(); Q.save(); } else { Q.S = s; }
+    if (!s || s.version !== 13) { s = Q.seed(); Q.S = s; Q.seedAudit(); Q.save(); } else { Q.S = s; }
   };
   Q.save = function () { try { localStorage.setItem(KEY, JSON.stringify(Q.S)); } catch (e) { /* storage blocked: demo still runs in memory */ } };
   Q.reset = function () { Q.S = Q.seed(); Q.seedAudit(); Q.save(); };
@@ -174,7 +174,8 @@
     var e = {
       seq: log.length + 1, at: opts.at || new Date().toISOString(), actor: actor, onBehalfOf: opts.onBehalfOf || null,
       action: action, objectType: objectType, objectId: objectId, summary: summary,
-      before: before == null ? null : before, after: after == null ? null : after,
+      // Copies, so a later change to the object logged (a settings object, say) can't rewrite this entry.
+      before: before == null ? null : JSON.parse(JSON.stringify(before)), after: after == null ? null : JSON.parse(JSON.stringify(after)),
       ip: dv[1], device: dv[0], prevHash: prev
     };
     e.hash = entryHash(e);
@@ -253,6 +254,7 @@
     'fyi': { label: 'FYI · You sign in Adobe Sign later', action: 'View' },
     'obs-review': { label: 'Initial review · Observation', action: 'Review' },
     'qe-assess': { label: 'Assess · Quality event', action: 'Assess' },
+    'amendment-decide': { label: 'Decide · Amendment request', action: 'Decide' },
     'todo': { label: 'To-do', action: 'Open' }
   };
   Q.taskMeta = function (t) {
